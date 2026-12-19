@@ -1,0 +1,38 @@
+# Example AWS SAM CLI configuration (DO NOT commit real account IDs, ARNs, or secrets).
+# Copy to samconfig.toml locally only after team confirms target AWS account and region.
+
+version = 0.1
+
+[dev.deploy.parameters]
+stack_name = "pawshield-dev"
+region = "ap-south-1"
+confirm_changeset = true
+resolve_s3 = true
+capabilities = "CAPABILITY_NAMED_IAM"
+parameter_overrides = [
+  "Environment=dev",
+  "AllowedCorsOrigins=https://dev.example.org",
+  "AuthMode=disabled",
+  "WeatherProvider=openweathermap",
+  "WeatherFallbackProvider=open_meteo",
+  "WeatherApiKeyParameterName=/pawshield/dev/openweather-api-key",
+  "EnableSnsAlerts=false"
+]
+
+[prod.deploy.parameters]
+stack_name = "pawshield-prod"
+region = "ap-south-1"
+confirm_changeset = true
+resolve_s3 = true
+capabilities = "CAPABILITY_NAMED_IAM"
+parameter_overrides = [
+  "Environment=prod",
+  "AllowedCorsOrigins=https://pawshield.example.org",
+  "AuthMode=jwt_hs256",
+  "JwtSecretParameterName=/pawshield/prod/jwt-secret",
+  "WeatherProvider=openweathermap",
+  "WeatherFallbackProvider=open_meteo",
+  "WeatherApiKeyParameterName=/pawshield/prod/openweather-api-key",
+  "EnableSnsAlerts=true",
+  "AlertEmail=ops@example.org"
+]
