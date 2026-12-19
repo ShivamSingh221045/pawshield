@@ -82,6 +82,9 @@ class _BackendPersistenceAdapter:
         self._service = service
 
     def persist_result(self, outcome: ProcessingOutcome) -> PersistResult:
+        if not outcome.report_id:
+            return PersistResult(persisted=False, reason="missing_report_id")
+
         if outcome.result is None:
             # Synthesize explicit failed contract payload for permanent pre-analysis errors.
             payload: dict[str, Any] = {
