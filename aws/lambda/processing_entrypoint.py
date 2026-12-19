@@ -19,8 +19,10 @@ through `create_handler(...)` with Member 2's approved boundary.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
+import time
 from functools import lru_cache
 from typing import Any, Mapping
 from uuid import UUID
@@ -162,7 +164,41 @@ def _build_wired_handler() -> Any:
     )
 
 
+def _emit_structured_log(level: int, event_name: str, **fields: Any) -> None:
+    """Emit a single-line JSON log with non-sensitive operational fields only.
+
+    Never pass image bytes, presigned URLs, query strings, secrets, API keys,
+    personal contact details, or exact volunteer coordinates.
+    """
+    payload = {"event": event_name, **fields}
+    logger.log(level, json.dumps(payload, separators=(",", ":"), default=str))
+
+
 def lambda_handler(event: Mapping[str, Any], context: Any = None) -> dict[str, Any]:
     """AWS Lambda entrypoint configured in aws/infrastructure/template.yaml."""
-    handler = _build_wired_handler()
-    return handler(event, context)
+    request_id = getattr(context, "aws_request_id", None) or "unknown"
+    start = time.perf_counter()
+    try:
+        handler = _build_wired_handler()
+        response = handler(event, context)
+    except Exception as exc:
+        duration_ms = round((time.perf_counter() - start) * 1000, 2)
+        _emit_structured_log(
+            logging.ERROR,
+            "processing_entrypoint_failed",
+            request_id=request_id,
+            duration_ms=duration_ms,
+            error_code=type(exc).__name__,
+        )
+        raise
+
+    duration_ms = round((time.perf_counter() - start) * 1000, 2)
+    processed_count = response.get("processed_count") if isinstance(response, Mapping) else None
+    _emit_structured_log(
+        logging.INFO,
+        "processing_entrypoint_completed",
+        request_id=request_id,
+        duration_ms=duration_ms,
+        processed_count=processed_count,
+    )
+    return response

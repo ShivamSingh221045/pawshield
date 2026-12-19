@@ -73,6 +73,22 @@ Parameters:
     MaxValue: 300
     Description: Timeout in seconds for ProcessingFunction (covers Rekognition + bounded weather retries).
 
+  ProcessingReservedConcurrency:
+    Type: Number
+    Default: 0
+    MinValue: 0
+    MaxValue: 100
+    Description: >
+      Optional reserved concurrency cap for ProcessingFunction to protect weather API quotas
+      and limit Rekognition spend. 0 leaves concurrency unset (safe default for accounts with low quotas).
+
+  ProcessingInvocationSpikeThreshold:
+    Type: Number
+    Default: 200
+    MinValue: 10
+    MaxValue: 10000
+    Description: 5-minute invocation count alarm threshold for runaway/cost-spike detection.
+
   AllowedCorsOrigins:
     Type: CommaDelimitedList
     Description: >
@@ -154,6 +170,7 @@ Conditions:
   HasWeatherKeyParam: !Not [!Equals [!Ref WeatherApiKeyParameterName, '']]
   HasJwtSecretParam: !Not [!Equals [!Ref JwtSecretParameterName, '']]
   HasCustomBucketName: !Not [!Equals [!Ref ImagesBucketName, '']]
+  HasReservedConcurrency: !Not [!Equals [!Ref ProcessingReservedConcurrency, 0]]
 
 Globals:
   Function:
@@ -611,9 +628,12 @@ Resources:
       Role: !GetAtt ProcessingRole.Arn
       MemorySize: !Ref ProcessingLambdaMemoryMb
       Timeout: !Ref ProcessingLambdaTimeoutSeconds
-      DeadLetterQueue:
-        Type: SQS
-        TargetArn: !GetAtt ProcessingDLQ.Arn
+      ReservedConcurrentExecutions: !If
+        - HasReservedConcurrency
+        - !Ref ProcessingReservedConcurrency
+        - !Ref 'AWS::NoValue'
+      # Use EventInvokeConfig.OnFailure (NOT legacy DeadLetterQueue) for async S3 invocations
+      # to avoid duplicate failure messages in ProcessingDLQ and preserve richer error context.
       EventInvokeConfig:
         MaximumEventAgeInSeconds: 300
         MaximumRetryAttempts: 2
@@ -698,7 +718,7 @@ Resources:
   BackendApiErrorsAlarm:
     Type: AWS::CloudWatch::Alarm
     Properties:
-      AlarmName: !Sub 'pawshield-backend-api-errors-${Environment}'
+      AlarmName: !Sub '${ResourcePrefix}-backend-api-errors-${Environment}'
       AlarmDescription: Triggers when Backend API Lambda records errors in a 5-minute window.
       Namespace: AWS/Lambda
       MetricName: Errors
@@ -716,7 +736,7 @@ Resources:
   ProcessingErrorsAlarm:
     Type: AWS::CloudWatch::Alarm
     Properties:
-      AlarmName: !Sub 'pawshield-processing-errors-${Environment}'
+      AlarmName: !Sub '${ResourcePrefix}-processing-errors-${Environment}'
       AlarmDescription: Triggers when AI Processing Lambda records unhandled errors.
       Namespace: AWS/Lambda
       MetricName: Errors
@@ -734,7 +754,7 @@ Resources:
   ProcessingDLQAlarm:
     Type: AWS::CloudWatch::Alarm
     Properties:
-      AlarmName: !Sub 'pawshield-processing-dlq-depth-${Environment}'
+      AlarmName: !Sub '${ResourcePrefix}-processing-dlq-depth-${Environment}'
       AlarmDescription: Triggers when any failed S3 processing event lands in the DLQ.
       Namespace: AWS/SQS
       MetricName: ApproximateNumberOfMessagesVisible
@@ -752,13 +772,67 @@ Resources:
   ProcessingThrottlesAlarm:
     Type: AWS::CloudWatch::Alarm
     Properties:
-      AlarmName: !Sub 'pawshield-processing-throttles-${Environment}'
+      AlarmName: !Sub '${ResourcePrefix}-processing-throttles-${Environment}'
       AlarmDescription: Triggers when AI Processing Lambda is throttled.
       Namespace: AWS/Lambda
       MetricName: Throttles
       Dimensions:
         - Name: FunctionName
           Value: !Ref ProcessingFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [HasAlertTopic, [!Ref AlertsTopic], []]
+
+  ProcessingDurationAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${ResourcePrefix}-processing-duration-${Environment}'
+      AlarmDescription: Triggers when average ProcessingFunction duration nears timeout (45s).
+      Namespace: AWS/Lambda
+      MetricName: Duration
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref ProcessingFunction
+      Statistic: Average
+      Period: 300
+      EvaluationPeriods: 2
+      Threshold: 45000
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [HasAlertTopic, [!Ref AlertsTopic], []]
+
+  ProcessingInvocationsSpikeAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${ResourcePrefix}-processing-invocation-spike-${Environment}'
+      AlarmDescription: Runaway/cost-spike guardrail when ProcessingFunction invocations surge.
+      Namespace: AWS/Lambda
+      MetricName: Invocations
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref ProcessingFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: !Ref ProcessingInvocationSpikeThreshold
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [HasAlertTopic, [!Ref AlertsTopic], []]
+
+  BackendApiThrottlesAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${ResourcePrefix}-backend-api-throttles-${Environment}'
+      AlarmDescription: Triggers when Backend API Lambda is throttled.
+      Namespace: AWS/Lambda
+      MetricName: Throttles
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref BackendApiFunction
       Statistic: Sum
       Period: 300
       EvaluationPeriods: 1

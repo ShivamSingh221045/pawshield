@@ -1,7 +1,7 @@
 # PawShield – AWS Infrastructure & Deployment (Member 4)
 
 > **Status:** Phase 1 IaC scaffold prepared (`aws/`). **NOT deployed.** No AWS account, credentials, `aws` CLI, or `sam` CLI are configured in this workspace.
-> See [ADR-001](ADR-001-aws-mvp-architecture.md), [S3_CONFIGURATION.md](S3_CONFIGURATION.md), [S3_LAMBDA_INTEGRATION.md](S3_LAMBDA_INTEGRATION.md), [IAM_AND_SECRETS.md](IAM_AND_SECRETS.md), and [INTEGRATION_CHECKLIST.md](INTEGRATION_CHECKLIST.md) for the formal audit, S3 upload contract, S3-to-Lambda trigger design, IAM/secret controls, and pre-provisioning approval gates.
+> See [ADR-001](ADR-001-aws-mvp-architecture.md), [S3_CONFIGURATION.md](S3_CONFIGURATION.md), [S3_LAMBDA_INTEGRATION.md](S3_LAMBDA_INTEGRATION.md), [IAM_AND_SECRETS.md](IAM_AND_SECRETS.md), [OBSERVABILITY_AND_RUNBOOK.md](OBSERVABILITY_AND_RUNBOOK.md), and [INTEGRATION_CHECKLIST.md](INTEGRATION_CHECKLIST.md) for the formal audit, S3 upload contract, S3-to-Lambda trigger design, IAM/secret controls, operational runbook, and pre-provisioning approval gates.
 
 ## 0. IaC Tool Selection (Already Selected in Phase 0)
 
