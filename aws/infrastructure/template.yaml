@@ -434,7 +434,7 @@ Resources:
   BackendApiLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
-      LogGroupName: !Sub '/aws/lambda/pawshield-backend-api-${Environment}'
+      LogGroupName: !Sub '/aws/lambda/${ResourcePrefix}-backend-api-${Environment}'
       RetentionInDays: !If [IsProd, 30, 14]
 
   BackendApiFunction:
@@ -473,7 +473,7 @@ Resources:
   PawShieldHttpApi:
     Type: AWS::Serverless::HttpApi
     Properties:
-      Name: !Sub 'pawshield-http-api-${Environment}'
+      Name: !Sub '${ResourcePrefix}-http-api-${Environment}'
       StageName: '$default'
       DefaultRouteSettings:
         ThrottlingBurstLimit: 50
@@ -491,7 +491,7 @@ Resources:
   HttpApiAccessLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
-      LogGroupName: !Sub '/aws/apigateway/pawshield-http-api-${Environment}'
+      LogGroupName: !Sub '/aws/apigateway/${ResourcePrefix}-http-api-${Environment}'
       RetentionInDays: !If [IsProd, 30, 14]
 
   BackendApiRoute:
@@ -567,7 +567,11 @@ Resources:
                 Action:
                   - rekognition:DetectLabels
                 # Rekognition DetectLabels does not support resource-level ARN scoping in IAM.
+                # Constrained to the deployed AWS region via aws:RequestedRegion condition.
                 Resource: '*'
+                Condition:
+                  StringEquals:
+                    aws:RequestedRegion: !Ref 'AWS::Region'
               - Sid: ReportsLookupAndConditionalUpdateOnly
                 Effect: Allow
                 Action:
@@ -591,7 +595,7 @@ Resources:
   ProcessingLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
-      LogGroupName: !Sub '/aws/lambda/pawshield-processing-${Environment}'
+      LogGroupName: !Sub '/aws/lambda/${ResourcePrefix}-processing-${Environment}'
       RetentionInDays: !If [IsProd, 30, 14]
 
   ProcessingFunction:
