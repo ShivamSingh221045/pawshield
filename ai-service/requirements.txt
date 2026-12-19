@@ -1,0 +1,9 @@
+# PawShield AI & Intelligence Service (Member 3)
+# Minimal runtime dependencies — do NOT add ML frameworks (PyTorch/TensorFlow) for MVP.
+
+# Data validation and contract-aligned schemas
+pydantic>=2.6,<3.0
+
+# AWS SDK for Rekognition DetectLabels (pre-installed in AWS Lambda Python runtimes;
+# optional when running local mock tests without AWS credentials)
+boto3>=1.34,<2.0
