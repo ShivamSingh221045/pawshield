@@ -56,8 +56,10 @@ Parameters:
     Type: Number
     Default: 15
     MinValue: 3
-    MaxValue: 29
-    Description: Timeout in seconds for BackendApiFunction (kept below API Gateway 30s limit).
+    MaxValue: 15
+    Description: >
+      Timeout in seconds for BackendApiFunction (capped at 15s to stay aligned with
+      BackendApiIntegration.TimeoutInMillis: 15000).
 
   ProcessingLambdaMemoryMb:
     Type: Number
@@ -105,6 +107,8 @@ Parameters:
   JwtSecretParameterName:
     Type: String
     Default: ''
+    AllowedPattern: '^$|^/[A-Za-z0-9/_.-]+$'
+    ConstraintDescription: Must be empty or an SSM parameter path starting with '/'.
     Description: >
       Optional SSM Parameter Store path (SecureString) for JWT_SECRET_KEY when AuthMode=jwt_hs256.
       Leave empty when AuthMode is not jwt_hs256. Never pass plaintext secrets as parameters.
@@ -134,6 +138,8 @@ Parameters:
   WeatherApiKeyParameterName:
     Type: String
     Default: ''
+    AllowedPattern: '^$|^/[A-Za-z0-9/_.-]+$'
+    ConstraintDescription: Must be empty or an SSM parameter path starting with '/'.
     Description: >
       Optional SSM Parameter Store path (SecureString) holding the OpenWeatherMap API key.
       Read securely at runtime/deploy; never hardcoded or logged.
@@ -459,7 +465,9 @@ Resources:
     Properties:
       FunctionName: !Sub '${ResourcePrefix}-backend-api-${Environment}'
       Description: PawShield FastAPI backend deployed via Mangum behind API Gateway HTTP API.
-      CodeUri: ../../backend/
+      # Bundle assembled via aws/scripts/build_lambda_bundles.ps1
+      # (backend/app + ai-service/{care_gap,matching,weather,core,schemas} for /heatmap).
+      CodeUri: ../build/backend/
       Handler: app.main.handler
       Role: !GetAtt BackendApiRole.Arn
       MemorySize: !Ref BackendLambdaMemoryMb
@@ -622,7 +630,8 @@ Resources:
       Description: >
         S3 ObjectCreated processor invoking Member 3 ai-service handler wired to
         Member 2 approved DynamoDB persistence boundary. No business logic here.
-      # Bundle assembled via aws/lambda/README.md (processing_entrypoint.py + ai-service + backend/app).
+      # Bundle assembled via aws/scripts/build_lambda_bundles.ps1
+      # (processing_entrypoint.py + ai-service + backend/app).
       CodeUri: ../build/processing/
       Handler: processing_entrypoint.lambda_handler
       Role: !GetAtt ProcessingRole.Arn

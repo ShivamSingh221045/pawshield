@@ -95,6 +95,10 @@ Write-Host "`n[4] Merge readiness (needed before sam build):"
 foreach ($f in @('backend/app/main.py', 'ai-service/handlers/processing_handler.py', 'frontend/package.json')) {
   if (Test-Path $f) { Write-Host "  MERGED: $f" } else { Write-Host "  NOT MERGED YET: $f" }
 }
+Write-Host '  Lambda bundle check (run aws/scripts/build_lambda_bundles.ps1 before sam build):'
+foreach ($b in @('aws/build/backend/care_gap/aggregation.py', 'aws/build/backend/matching/distance.py', 'aws/build/backend/weather/provider.py', 'aws/build/processing/processing_entrypoint.py')) {
+  if (Test-Path $b) { Write-Host "  OK: $b" } else { Write-Host "  NOT BUILT YET: $b" }
+}
 
 Write-Host "`n[5] Gitignore safety check:"
 foreach ($ig in @('.env', 'aws/.env', '.aws-sam/', 'aws/build/', 'aws/infrastructure/samconfig.toml', 'aws/infrastructure/parameters/dev.json')) {
