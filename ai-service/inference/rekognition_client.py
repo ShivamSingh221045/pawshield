@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Mapping, Protocol
 
+from core.config import AIServiceConfig
 from core.errors import (
     AccessDeniedError,
     AIServiceError,
@@ -70,16 +71,29 @@ class RekognitionAdapter:
         self,
         client: Any | None = None,
         *,
+        config: AIServiceConfig | None = None,
         region_name: str | None = None,
-        max_labels: int = 15,
-        min_confidence: float = 50.0,
-        animal_confidence_threshold: float = 70.0,
+        max_labels: int | None = None,
+        min_confidence: float | None = None,
+        animal_confidence_threshold: float | None = None,
     ) -> None:
         self._client = client
-        self._region_name = region_name
-        self._max_labels = max_labels
-        self._min_confidence = min_confidence
-        self._animal_confidence_threshold = animal_confidence_threshold
+        self._region_name = (
+            region_name if region_name is not None else (config.aws_region if config else None)
+        )
+        self._max_labels = (
+            max_labels if max_labels is not None else (config.rekognition_max_labels if config else 15)
+        )
+        self._min_confidence = (
+            min_confidence
+            if min_confidence is not None
+            else (config.rekognition_min_confidence if config else 50.0)
+        )
+        self._animal_confidence_threshold = (
+            animal_confidence_threshold
+            if animal_confidence_threshold is not None
+            else (config.animal_confidence_threshold if config else 70.0)
+        )
 
     def _get_client(self) -> Any:
         if self._client is None:

@@ -247,7 +247,9 @@ class AIProcessingOrchestrator:
             retryable = image_outcome.retryable or weather_outcome.retryable
         elif not evidence.visual_available or not evidence.weather_available:
             processing_status = ProcessingStatus.PARTIAL
-            target_status = ReportStatus.OPEN if assessment.vulnerability_score is not None else ReportStatus.FAILED
+            # Keep partial reports visible to volunteers (matches backend ProcessingResultService);
+            # weather/score remain null so the UI can flag them as degraded/unscored.
+            target_status = ReportStatus.OPEN
             err_code = image_outcome.error_code or weather_outcome.error_code
             err_msg = image_outcome.error_message or weather_outcome.error_message
             retryable = image_outcome.retryable or weather_outcome.retryable

@@ -66,13 +66,13 @@ python tests/manual_smoke_test.py --offline
 
 ## Lambda Entry Point (For Member 4)
 
-- **Import path:** `handlers.processing_handler.lambda_handler` (with `ai-service/` as package root)
-- **Dependency-injected factory:** `handlers.processing_handler.create_handler(...)`
+- **Production Lambda handler (wired by Member 4):** `aws/lambda/processing_entrypoint.py` (`processing_entrypoint.lambda_handler`), which wraps Member 3's `handlers.processing_handler.create_handler(...)` with Member 2's `DynamoDBReportRepository` and `ProcessingResultService`.
+- **Target AWS runtime (from `aws/infrastructure/template.yaml`):** `python3.11`, `x86_64`, `timeout=60s`, `memory=512 MB`, `MAX_IMAGE_SIZE_BYTES=10485760` (10 MiB), `image/jpeg` + `image/png` only, prefix `reports/`, fallback `open_meteo`.
+- **Direct standalone handler:** `handlers.processing_handler.lambda_handler` (intentionally raises `report_lookup_not_configured` / `persistence_not_configured` until wired via `create_handler(...)`).
 - **Minimum IAM actions required (least privilege):**
   - `rekognition:DetectLabels`
   - `s3:GetObject` scoped strictly to `<upload-bucket>/<upload-prefix>*`
   - CloudWatch Logs write permissions (`logs:CreateLogGroup`, `logs:CreateLogStream`, `logs:PutLogEvents`)
-- **Note:** `ReportLookupPort` and `PersistencePort` are intentionally injectable and raise `report_lookup_not_configured` / `persistence_not_configured` until Member 2's approved persistence adapter is wired in.
 
 ---
 

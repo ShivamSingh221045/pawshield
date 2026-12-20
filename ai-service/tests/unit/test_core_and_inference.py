@@ -45,6 +45,16 @@ class TestConfigAndLogging(unittest.TestCase):
         self.assertIsNone(cfg.aws_region)
         self.assertIsNone(cfg.weather_api_key)
         self.assertEqual(cfg.upload_prefix, "reports/")
+        self.assertEqual(cfg.max_image_size_bytes, 10 * 1024 * 1024)
+        self.assertEqual(cfg.weather_fallback_provider, "open_meteo")
+
+    def test_config_accepts_s3_images_bucket_alias(self) -> None:
+        cfg = AIServiceConfig.from_env({"S3_IMAGES_BUCKET": "pawshield-images-dev"})
+        self.assertEqual(cfg.upload_bucket, "pawshield-images-dev")
+        cfg_override = AIServiceConfig.from_env(
+            {"UPLOAD_BUCKET": "explicit-bucket", "S3_IMAGES_BUCKET": "fallback-bucket"}
+        )
+        self.assertEqual(cfg_override.upload_bucket, "explicit-bucket")
 
     def test_config_rejects_invalid_policy(self) -> None:
         with self.assertRaises(ConfigurationError):
@@ -149,6 +159,22 @@ class TestRekognitionAndNormalization(unittest.TestCase):
             bad = RekognitionAdapter(client=FakeRekognitionClient(error=FakeClientError(aws_code)))
             with self.assertRaises(expected_exc):
                 bad.analyze_s3_image("private-bkt", "reports/r1/a.jpg")
+
+    def test_rekognition_adapter_accepts_config_object(self) -> None:
+        client = FakeRekognitionClient(labels=[{"Name": "Dog", "Confidence": 82.0}])
+        cfg = AIServiceConfig(
+            aws_region="ap-south-1",
+            rekognition_max_labels=7,
+            rekognition_min_confidence=60.0,
+            animal_confidence_threshold=85.0,
+        )
+        adapter = RekognitionAdapter(client=client, config=cfg)
+        outcome = adapter.analyze_s3_image("private-bkt", "reports/r1/a.jpg")
+        self.assertEqual(client.calls[0]["MaxLabels"], 7)
+        self.assertEqual(client.calls[0]["MinConfidence"], 60.0)
+        # 82.0 < cfg.animal_confidence_threshold (85.0) -> conservative unknown + manual review
+        self.assertEqual(outcome.summary.animal_type.value, "unknown")
+        self.assertTrue(outcome.summary.needs_manual_review)
 
 
 if __name__ == "__main__":

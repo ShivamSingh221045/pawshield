@@ -29,7 +29,7 @@
 
 ## 3. Weather Provider Adapters, Cache & Fallback
 - **Primary:** OpenWeatherMap current weather (`/data/2.5/weather`, `units=metric`).
-- **Optional keyless fallback/alternate:** Open-Meteo (`open_meteo.py`, `/v1/forecast`, no API key required), enabled via `WEATHER_FALLBACK_PROVIDER=open_meteo` (or `WEATHER_PROVIDER=open_meteo`).
+- **Optional keyless fallback/alternate:** Open-Meteo (`open_meteo.py`, `/v1/forecast`, no API key required), enabled by default via `WEATHER_FALLBACK_PROVIDER=open_meteo` (matches `aws/infrastructure/template.yaml`; set `none` to disable).
 - **Extended fields (kept outside canonical `to_contract_dict()`):** `feels_like_c` (`main.feels_like` / `apparent_temperature`) and `forecast_min_temp_c` (`daily.temperature_2m_min` from Open-Meteo).
 - Normalizes `temperature_c`, `condition` (lowercase), `precipitation` (1h rain+snow mm/h, with `precipitation_reported` flag), `wind_speed_kmh`, `humidity_pct`, `observed_at`, and `data_source_type="current"`.
 - **Grid TTL cache (`cache.py`):** Thread-safe in-memory cache (`WEATHER_CACHE_TTL_SECONDS=600`, `0` disables) keyed by rounded lat/lon (~1.1 km grid cell). Caches successful observations only — never errors or unavailable states.
@@ -48,12 +48,13 @@
 - **Volunteer matching (`matching.matcher.match_volunteers`):** Pure advisory ranking (`advisory_only=True`). Filters `availability == available`, valid coordinates, `distance_km <= service_radius_km`, optional capabilities; deduplicates by `volunteer_id` keeping latest `updated_at`; tie-breaks `(distance_km asc, service_radius_km desc, volunteer_id asc)`. Strips `email`, `phone`, `home_address`, and exact volunteer coordinates.
 
 ## 6. Lambda Handler, Idempotency & Failure Semantics (For Member 4)
-- **Import path:** `handlers.processing_handler.lambda_handler` (with `ai-service/` as import root).
-- **DI factory:** `handlers.processing_handler.create_handler(...)`.
+- **Production entrypoint:** `processing_entrypoint.lambda_handler` (in `aws/lambda/processing_entrypoint.py`), wrapping `handlers.processing_handler.create_handler(...)` with Member 2's DynamoDB lookup/persistence adapters.
+- **Target AWS settings:** `python3.11`, `x86_64`, `timeout=60s`, `memory=512 MB`, `MAX_IMAGE_SIZE_BYTES=10485760` (10 MiB), `image/jpeg` + `image/png` only, prefix `reports/`.
 - **Idempotency:** Reports already in `claimed`, `in_progress`, `rescued`, or `closed` return `idempotent_skip=True` and never regress.
+- **Partial results (e.g., weather outage while image analysis succeeded):** Emit `processing_status="partial"`, withhold `vulnerability_score`/`risk_level` as `None`, and target `ReportStatus.OPEN` (matches backend `ProcessingResultService` so valid animal reports stay visible to volunteers instead of getting hidden in `failed`).
 - **Retryable errors** (missing report metadata from early S3 event, Rekognition throttling/5xx, weather timeout/429/5xx) raise typed `RetryableProcessingError` subclasses when `raise_on_retryable=True`.
-- **Permanent errors** (malformed event, wrong bucket, invalid key/path traversal, mismatched `image_key`, unsupported format, missing S3 object, access denied) persist explicit `processing_status="failed"` with typed `error_code`.
-- **Required env var names (no values):** `APP_ENV`, `LOG_LEVEL`, `AWS_REGION`, `UPLOAD_BUCKET`, `UPLOAD_PREFIX`, `REKOGNITION_MAX_LABELS`, `REKOGNITION_MIN_CONFIDENCE`, `ANIMAL_CONFIDENCE_THRESHOLD`, `MAX_IMAGE_SIZE_BYTES`, `WEATHER_PROVIDER`, `WEATHER_FALLBACK_PROVIDER`, `WEATHER_API_KEY`, `WEATHER_BASE_URL`, `OPEN_METEO_BASE_URL`, `WEATHER_TIMEOUT_SECONDS`, `WEATHER_MAX_RETRIES`, `WEATHER_CACHE_TTL_SECONDS`, `SCORING_MISSING_DATA_POLICY`, `CARE_GAP_RADIUS_KM`, `CARE_GAP_MIN_CLUSTER_SIZE`.
+- **Permanent errors** (malformed event, wrong bucket, invalid key/path traversal, mismatched `image_key`, unsupported format, missing S3 object, access denied, or total provider failure) persist explicit `processing_status="failed"` with typed `error_code` and `ReportStatus.FAILED`.
+- **Required env var names (no values):** `APP_ENV`, `LOG_LEVEL`, `AWS_REGION`, `S3_IMAGES_BUCKET` (preferred; `UPLOAD_BUCKET` also accepted), `UPLOAD_PREFIX`, `REKOGNITION_MAX_LABELS`, `REKOGNITION_MIN_CONFIDENCE`, `ANIMAL_CONFIDENCE_THRESHOLD`, `MAX_IMAGE_SIZE_BYTES`, `WEATHER_PROVIDER`, `WEATHER_FALLBACK_PROVIDER`, `WEATHER_API_KEY`, `WEATHER_BASE_URL`, `OPEN_METEO_BASE_URL`, `WEATHER_TIMEOUT_SECONDS`, `WEATHER_MAX_RETRIES`, `WEATHER_CACHE_TTL_SECONDS`, `SCORING_MISSING_DATA_POLICY`, `CARE_GAP_RADIUS_KM`, `CARE_GAP_MIN_CLUSTER_SIZE`.
 - **Required least-privilege IAM actions:** `rekognition:DetectLabels`, `s3:GetObject` on `<bucket>/<prefix>*`, CloudWatch Logs write permissions.
 
 ## 7. Interfaces Needed From Members 2 & 1

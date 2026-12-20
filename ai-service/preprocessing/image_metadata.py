@@ -44,7 +44,7 @@ def validate_image_format(
     *,
     content_type: str | None = None,
     size_bytes: int | None = None,
-    max_size_bytes: int = 5 * 1024 * 1024,
+    max_size_bytes: int = 10 * 1024 * 1024,
 ) -> str:
     """Validate image extension, optional MIME type, and size for Rekognition."""
     _, ext = posixpath.splitext(object_key.lower())
@@ -74,7 +74,7 @@ def parse_image_key(
     *,
     upload_prefix: str = "reports/",
     expected_bucket: str | None = None,
-    max_size_bytes: int = 5 * 1024 * 1024,
+    max_size_bytes: int = 10 * 1024 * 1024,
     content_type: str | None = None,
     size_bytes: int | None = None,
 ) -> ParsedImageKey:

@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from schemas.enums import AnimalType, ReportStatus, RiskLevel, VolunteerAvailability
 
@@ -76,6 +76,19 @@ class VolunteerRecord(BaseModel):
     email: str | None = None
     phone: str | None = None
     home_address: str | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _accept_backend_aliases(cls, data: Any) -> Any:
+        """Accept canonical backend volunteer field names (`max_radius_km`, `name`) seamlessly."""
+        if not isinstance(data, dict):
+            return data
+        normalized = dict(data)
+        if "service_radius_km" not in normalized and "max_radius_km" in normalized:
+            normalized["service_radius_km"] = normalized["max_radius_km"]
+        if "display_name" not in normalized and "name" in normalized:
+            normalized["display_name"] = normalized["name"]
+        return normalized
 
     @field_validator("latitude", "longitude", "service_radius_km")
     @classmethod

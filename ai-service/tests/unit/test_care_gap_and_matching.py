@@ -166,6 +166,25 @@ class TestVolunteerMatching(unittest.TestCase):
         for forbidden in ("email", "phone", "home_address", "latitude", "longitude"):
             self.assertNotIn(forbidden, dumped)
 
+    def test_volunteer_record_accepts_backend_field_aliases(self) -> None:
+        vol = VolunteerRecord.model_validate(
+            {
+                "volunteer_id": "v-backend",
+                "name": "Priya",
+                "contact_info": "private-contact",
+                "availability": "available",
+                "latitude": 26.765,
+                "longitude": 83.3732,
+                "max_radius_km": 6.0,
+            }
+        )
+        self.assertEqual(vol.display_name, "Priya")
+        self.assertEqual(vol.service_radius_km, 6.0)
+        matches = match_volunteers(26.7606, 83.3732, [vol])
+        self.assertEqual(len(matches), 1)
+        self.assertEqual(matches[0].display_name, "Priya")
+        self.assertNotIn("contact_info", matches[0].model_dump())
+
 
 if __name__ == "__main__":
     unittest.main()

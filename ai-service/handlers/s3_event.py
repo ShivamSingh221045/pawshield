@@ -25,7 +25,7 @@ def parse_s3_event_records(
     *,
     upload_prefix: str = "reports/",
     expected_bucket: str | None = None,
-    max_size_bytes: int = 5 * 1024 * 1024,
+    max_size_bytes: int = 10 * 1024 * 1024,
 ) -> list[S3ObjectEvent]:
     """Validate and parse S3 ObjectCreated records from a Lambda event dict.
 

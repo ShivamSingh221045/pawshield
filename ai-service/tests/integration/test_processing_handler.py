@@ -110,6 +110,8 @@ class TestEndToEndProcessingHandler(unittest.TestCase):
         self.assertIsNone(item["result"]["weather"])
         self.assertIsNone(item["result"]["vulnerability_score"])
         self.assertIsNone(item["result"]["risk_level"])
+        # Partial results stay OPEN (visible to volunteers) matching backend ProcessingResultService.
+        self.assertEqual(lookup.get_report("rpt-001").status, ReportStatus.OPEN)
 
     def test_retryable_errors_raise_for_lambda_retry_when_enabled(self) -> None:
         config, lookup, persistence = self._setup_world()
