@@ -7,6 +7,9 @@
 *.p12
 *.pfx
 
+# Local AI agent runtime artifacts
+.github/modernize/
+
 # Python
 __pycache__/
 *.py[cod]
@@ -29,9 +32,14 @@ build/
 node_modules/
 frontend/dist/
 .vite/
+npm-debug.log*
 
 # AWS / IaC local artifacts
 .aws-sam/
+aws/build/
+aws/infrastructure/samconfig.toml
+aws/infrastructure/parameters/*.json
+!aws/infrastructure/parameters/*.json.example
 samconfig.toml.bak
 *.tfstate
 *.tfstate.*

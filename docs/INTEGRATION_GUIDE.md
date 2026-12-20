@@ -30,6 +30,24 @@ Never commit real values. Copy `.env.example` to `.env` for local runs.
 | `CORS_ALLOW_ORIGINS` | backend | Comma-separated allowed frontend origins |
 | `VITE_API_BASE_URL` | frontend | Backend API base URL (e.g. `http://localhost:8000`) |
 
+### Additional Recommended AWS / Processing Variables (per `OPEN_DECISIONS.md` R1–R2, D1)
+
+| Variable | Used By | Description |
+|---|---|---|
+| `REPORTS_STATUS_INDEX_NAME` | backend | Reports GSI name (default `gsi_status_created_at`) |
+| `VOLUNTEERS_AVAILABILITY_INDEX_NAME` | backend | Volunteers GSI name (default `gsi_availability`) |
+| `MAX_IMAGE_SIZE_BYTES` | backend, ai-service | Max image size in bytes (default `10485760`) |
+| `AUTH_MODE` | backend | `local_dev` (local only), `jwt_hs256` (recommended MVP), or `cognito` |
+| `JWT_SECRET_KEY` / `JWT_ALGORITHM` | backend | Required when `AUTH_MODE=jwt_hs256` (secret in SSM/Secrets Manager) |
+| `COGNITO_USER_POOL_ID` / `COGNITO_APP_CLIENT_ID` | backend | Required if using `AUTH_MODE=cognito` |
+| `UPLOAD_PREFIX` | ai-service | S3 key prefix (canonical `reports/`) |
+| `WEATHER_FALLBACK_PROVIDER` | ai-service | Optional fallback provider (e.g., `open_meteo`) |
+| `WEATHER_CACHE_TTL_SECONDS` | ai-service | In-memory grid cache TTL (default `600`, `0` disables) |
+| `SCORING_MISSING_DATA_POLICY` | ai-service | Policy when weather is missing (default `require_weather_for_score`) |
+| `CARE_GAP_RADIUS_KM` | ai-service | Anchor-radius clustering distance (default `2.0`) |
+| `UPLOAD_BUCKET` *(transition alias)* | ai-service | Temporary alias for `S3_IMAGES_BUCKET` until `R1` rename completes |
+| `WEATHER_API_KEY` *(transition alias)* | ai-service | Temporary alias for `OPENWEATHER_API_KEY` until `R2` rename completes |
+
 ## 3. Local Mock Strategy (No AWS Required)
 
 - **Frontend (`Member 1`):** Develops against `VITE_API_BASE_URL` pointing to local FastAPI or MSW/mock JSON fixtures matching `shared/contracts/api-spec.yaml`.

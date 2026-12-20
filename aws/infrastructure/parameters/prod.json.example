@@ -1,0 +1,22 @@
+[
+  { "ParameterKey": "Environment", "ParameterValue": "prod" },
+  { "ParameterKey": "ResourcePrefix", "ParameterValue": "pawshield" },
+  { "ParameterKey": "OwnerTag", "ParameterValue": "pawshield-team" },
+  { "ParameterKey": "ImagesBucketName", "ParameterValue": "" },
+  { "ParameterKey": "LambdaRuntime", "ParameterValue": "python3.11" },
+  { "ParameterKey": "LambdaEphemeralStorageMb", "ParameterValue": "512" },
+  { "ParameterKey": "BackendLambdaMemoryMb", "ParameterValue": "512" },
+  { "ParameterKey": "BackendLambdaTimeoutSeconds", "ParameterValue": "15" },
+  { "ParameterKey": "ProcessingLambdaMemoryMb", "ParameterValue": "512" },
+  { "ParameterKey": "ProcessingLambdaTimeoutSeconds", "ParameterValue": "60" },
+  { "ParameterKey": "AllowedCorsOrigins", "ParameterValue": "https://pawshield.example.org" },
+  { "ParameterKey": "AuthMode", "ParameterValue": "jwt_hs256" },
+  { "ParameterKey": "JwtSecretParameterName", "ParameterValue": "/pawshield/prod/jwt-secret-key" },
+  { "ParameterKey": "WeatherProvider", "ParameterValue": "openweathermap" },
+  { "ParameterKey": "WeatherFallbackProvider", "ParameterValue": "open_meteo" },
+  { "ParameterKey": "WeatherApiKeyParameterName", "ParameterValue": "/pawshield/prod/openweather-api-key" },
+  { "ParameterKey": "PresignedUrlTtlSeconds", "ParameterValue": "300" },
+  { "ParameterKey": "MaxImageSizeBytes", "ParameterValue": "10485760" },
+  { "ParameterKey": "EnableSnsAlerts", "ParameterValue": "true" },
+  { "ParameterKey": "AlertEmail", "ParameterValue": "ops@example.org" }
+]
