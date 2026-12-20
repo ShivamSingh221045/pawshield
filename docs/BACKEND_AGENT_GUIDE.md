@@ -37,7 +37,7 @@ uvicorn app.main:app --reload --port 8000
   - `status`: `processing` | `open` | `claimed` | `in_progress` | `rescued` | `closed` | `failed`
   - `volunteer_availability`: `available` | `unavailable`
   - `processing_status`: `completed` | `partial` | `failed`
-  - `content_type`: `image/jpeg` | `image/png` | `image/webp`
+  - `content_type`: `image/jpeg` | `image/png`
 - **Standard Error Envelope** (all `4xx`/`5xx` responses):
   ```json
   {
@@ -124,7 +124,7 @@ Do **not** call an unauthenticated HTTP endpoint or write a second API server. P
   - `partial` → `open` (`processing_error` preserved; never fabricate weather values — use `temperature_c: null, condition: "unknown"`)
   - `failed` → `failed` (`processing_error` preserved)
 - **Idempotency:** Conditional write asserts `status == "processing"`. Duplicate/late S3 events safely return `outcome="skipped_already_processed"` without overwriting claimed/completed reports.
-- **Care-gap heatmap plug-in:** Replace `PlaceholderHeatmapProvider` in `backend/app/api/dependencies.py` (`get_heatmap_provider()`) with a provider implementing `HeatmapProvider` (`backend/app/services/heatmap_service.py`) returning `HeatmapResponse`.
+- **Care-gap heatmap plug-in:** `CareGapHeatmapProvider` (`backend/app/services/heatmap_service.py`) dynamically calls `care_gap.aggregation.aggregate_care_gaps(...)` when `ai-service` is on `sys.path` and maps `CareGapHotspot` → `HeatmapPoint` (returning an empty `HeatmapResponse` with a warning when running backend-only without `ai-service`).
 
 ---
 
@@ -143,7 +143,7 @@ Do **not** call an unauthenticated HTTP endpoint or write a second API server. P
   - `CORS_ALLOW_ORIGINS` (comma-separated; `*` blocked in `dev`/`prod`; `localhost`/`127.0.0.1` blocked in `prod`)
   - `PRESIGNED_URL_TTL_SECONDS` (default `300`, range `60–900`)
   - `MAX_IMAGE_SIZE_BYTES` (default `10485760`)
-  - Auth: `AUTH_MODE` (`cognito` | `jwt_hs256`) + matching vars (`COGNITO_USER_POOL_ID` + `COGNITO_APP_CLIENT_ID`, or `JWT_SECRET_KEY` + `JWT_ALGORITHM`).
+  - Auth: `AUTH_MODE=jwt_hs256` (recommended MVP) with `JWT_SECRET_PARAMETER_NAME` (SSM SecureString path read via `WithDecryption=True`, as passed by `template.yaml`) or `JWT_SECRET_KEY` locally. `cognito` remains deferred (`503`).
 - **DynamoDB Tables (On-Demand / `PAY_PER_REQUEST`):**
   - Reports table: PK `report_id` (S); GSI `gsi_status_created_at` (PK `status` S, SK `created_at` S)
   - Volunteers table: PK `volunteer_id` (S); GSI `gsi_availability` (PK `availability` S, SK `updated_at` S)
@@ -159,5 +159,5 @@ Do **not** call an unauthenticated HTTP endpoint or write a second API server. P
 - Do **not** modify `backend/` or `shared/contracts/` without coordinating with Member 2.
 - If a contract field or route is missing, propose the change in `shared/contracts/api-spec.yaml` first.
 - Never hardcode backend URLs, secrets, AWS keys, or table/bucket names in client code.
-- Remember `AUTH_MODE=jwt_hs256` and `AUTH_MODE=cognito` currently fail closed (`503`) until the team finalizes Decision D1.
+- Remember `AUTH_MODE=jwt_hs256` is live (using `JWT_SECRET_KEY` or SSM `JWT_SECRET_PARAMETER_NAME`); `AUTH_MODE=cognito` remains deferred (`503`) per D1.
 - Verify backend health locally with `cd backend && pytest -v` (83 offline tests passing).

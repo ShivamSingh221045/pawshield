@@ -7,6 +7,7 @@ from typing import Any
 
 from fastapi import Depends, Header, Request
 
+from app.core.auth import verify_hs256_jwt
 from app.core.config import Settings, get_settings
 from app.core.errors import ServiceUnavailableError, UnauthorizedError
 from app.integrations.s3 import (
@@ -21,7 +22,7 @@ from app.repositories.volunteer_repository import (
     InMemoryVolunteerRepository,
     VolunteerRepository,
 )
-from app.services.heatmap_service import HeatmapProvider, PlaceholderHeatmapProvider
+from app.services.heatmap_service import CareGapHeatmapProvider, HeatmapProvider
 from app.services.report_service import ReportService
 from app.services.volunteer_service import VolunteerService
 
@@ -138,9 +139,11 @@ def get_volunteer_service(
     return VolunteerService(repository=repository)
 
 
-def get_heatmap_provider() -> HeatmapProvider:
-    """Return care-gap heatmap provider (placeholder until Member 3 integration in Phase 5)."""
-    return PlaceholderHeatmapProvider()
+def get_heatmap_provider(
+    repository: ReportRepository = Depends(get_report_repository),
+) -> HeatmapProvider:
+    """Return care-gap heatmap adapter bridging reports to ai-service clustering (R4)."""
+    return CareGapHeatmapProvider(repository=repository)
 
 
 def get_report_service(
@@ -161,14 +164,29 @@ def get_report_service(
     )
 
 
+def _get_cached_jwt_secret(request: Request, settings: Settings) -> str:
+    """Resolve and cache JWT signing secret from env or SSM SecureString (never logged)."""
+    cached = getattr(request.app.state, "resolved_jwt_secret", None)
+    if isinstance(cached, str) and cached:
+        return cached
+    secret = settings.resolve_jwt_secret()
+    if not secret:
+        raise ServiceUnavailableError("JWT signing secret is not configured.")
+    request.app.state.resolved_jwt_secret = secret
+    return secret
+
+
 def get_current_user(
+    request: Request,
     authorization: str | None = Header(default=None),
     settings: Settings = Depends(get_settings),
 ) -> AuthUser:
     """Resolve authenticated caller identity according to approved AUTH_MODE.
 
-    Decision D1 is pending team sign-off, so deployed auth modes intentionally
-    fail closed instead of trusting arbitrary browser-supplied user IDs.
+    - disabled: fails closed (401)
+    - local_dev: accepted ONLY when APP_ENV='local' (guarded by Settings)
+    - jwt_hs256: real HMAC-SHA256 JWT verification using env or SSM SecureString secret
+    - cognito: deferred for MVP (fails closed with 503 per decision D1)
     """
     if settings.AUTH_MODE == "disabled":
         raise UnauthorizedError(
@@ -186,7 +204,17 @@ def get_current_user(
             return AuthUser(user_id=subject, role="admin")
         return AuthUser(user_id=subject, role="volunteer")
 
-    # Placeholder fail-closed path until Phase 0 decision D1 (JWT vs Cognito) is approved.
+    if settings.AUTH_MODE == "jwt_hs256":
+        if not authorization or not authorization.startswith("Bearer "):
+            raise UnauthorizedError("Bearer authentication token required.")
+        token = authorization.removeprefix("Bearer ").strip()
+        secret = _get_cached_jwt_secret(request, settings)
+        claims = verify_hs256_jwt(token, secret)
+        role_claim = claims.get("role", "volunteer")
+        role = role_claim if role_claim in {"volunteer", "admin"} else "volunteer"
+        return AuthUser(user_id=claims["sub"].strip(), role=role)
+
+    # Cognito intentionally deferred for MVP per decision D1.
     raise ServiceUnavailableError(
-        f"AUTH_MODE '{settings.AUTH_MODE}' verification is awaiting Phase 0 decision D1 approval."
+        f"AUTH_MODE '{settings.AUTH_MODE}' verification is deferred for MVP (see D1)."
     )

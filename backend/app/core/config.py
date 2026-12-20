@@ -40,7 +40,7 @@ class Settings(BaseSettings):
     PRESIGNED_URL_TTL_SECONDS: int = Field(default=300, ge=60, le=900)
     MAX_IMAGE_SIZE_BYTES: int = Field(default=10_485_760, ge=1)
     ALLOWED_IMAGE_CONTENT_TYPES: list[str] = Field(
-        default_factory=lambda: ["image/jpeg", "image/png", "image/webp"]
+        default_factory=lambda: ["image/jpeg", "image/png"]
     )
 
     # CORS (comma-separated string or JSON list via env var)
@@ -48,9 +48,10 @@ class Settings(BaseSettings):
         default_factory=lambda: ["http://localhost:5173"]
     )
 
-    # Auth configuration (decision D1: defaults safely; local_dev blocked outside local)
+    # Auth configuration (decision D1: jwt_hs256 for MVP; local_dev blocked outside local)
     AUTH_MODE: Literal["disabled", "local_dev", "jwt_hs256", "cognito"] = "disabled"
     JWT_SECRET_KEY: str | None = None
+    JWT_SECRET_PARAMETER_NAME: str | None = None
     JWT_ALGORITHM: str = "HS256"
     COGNITO_USER_POOL_ID: str | None = None
     COGNITO_APP_CLIENT_ID: str | None = None
@@ -119,8 +120,15 @@ class Settings(BaseSettings):
                     raise ValueError(f"{field_name} must be set when USE_MOCK_AWS=false")
 
         # Ensure required auth secrets when auth mode needs them.
-        if self.AUTH_MODE == "jwt_hs256" and not self.JWT_SECRET_KEY:
-            raise ValueError("JWT_SECRET_KEY must be set when AUTH_MODE='jwt_hs256'")
+        # In AWS (template.yaml), JWT_SECRET_PARAMETER_NAME (SSM SecureString) is passed
+        # instead of plaintext JWT_SECRET_KEY.
+        if self.AUTH_MODE == "jwt_hs256":
+            if self.JWT_ALGORITHM != "HS256":
+                raise ValueError("JWT_ALGORITHM must be 'HS256' when AUTH_MODE='jwt_hs256'")
+            if not self.JWT_SECRET_KEY and not self.JWT_SECRET_PARAMETER_NAME:
+                raise ValueError(
+                    "JWT_SECRET_KEY or JWT_SECRET_PARAMETER_NAME must be set when AUTH_MODE='jwt_hs256'"
+                )
 
         if self.AUTH_MODE == "cognito" and (
             not self.COGNITO_USER_POOL_ID or not self.COGNITO_APP_CLIENT_ID
@@ -130,6 +138,25 @@ class Settings(BaseSettings):
             )
 
         return self
+
+    def resolve_jwt_secret(self, ssm_client: object | None = None) -> str | None:
+        """Return JWT signing secret from env or SSM Parameter Store (SecureString).
+
+        Matches aws/lambda/processing_entrypoint.py's WithDecryption=True pattern.
+        Never logs the resolved secret value.
+        """
+        if self.JWT_SECRET_KEY:
+            return self.JWT_SECRET_KEY
+        param_name = (self.JWT_SECRET_PARAMETER_NAME or "").strip()
+        if not param_name:
+            return None
+        if ssm_client is None:
+            import boto3
+
+            ssm_client = boto3.client("ssm", region_name=self.AWS_REGION or None)
+        resp = ssm_client.get_parameter(Name=param_name, WithDecryption=True)  # type: ignore[attr-defined]
+        value = resp.get("Parameter", {}).get("Value")
+        return str(value) if value else None
 
 
 @lru_cache(maxsize=1)

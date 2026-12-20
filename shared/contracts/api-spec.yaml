@@ -339,7 +339,7 @@ components:
           maximum: 180
         content_type:
           type: string
-          enum: [image/jpeg, image/png, image/webp]
+          enum: [image/jpeg, image/png]
         file_size_bytes:
           type: integer
           minimum: 1

@@ -47,7 +47,7 @@ sequenceDiagram
     User->>FE: Fill report form + select photo + pick location
     FE->>BE: POST /api/v1/reports
     BE->>DDB: PutItem (status="processing", report_id, image_key)
-    BE-->>FE: 201 Created { report_id, image_key, upload_url, expires_in }
+    BE-->>FE: 201 Created { report_id, image_key, upload_url, expires_in_seconds, status }
     FE->>S3: PUT upload_url (image bytes)
     FE->>BE: POST /api/v1/reports/{id}/confirm-upload
     BE->>S3: HeadObject (verify object exists)

@@ -38,7 +38,6 @@ logger = logging.getLogger(__name__)
 _CONTENT_TYPE_EXTENSIONS: dict[ImageContentType, str] = {
     ImageContentType.JPEG: "jpg",
     ImageContentType.PNG: "png",
-    ImageContentType.WEBP: "webp",
 }
 _EXTENSION_CONTENT_TYPES: dict[str, str] = {
     ext: mime.value for mime, ext in _CONTENT_TYPE_EXTENSIONS.items()

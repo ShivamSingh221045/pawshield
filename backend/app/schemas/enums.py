@@ -41,4 +41,3 @@ class ProcessingStatus(str, Enum):
 class ImageContentType(str, Enum):
     JPEG = "image/jpeg"
     PNG = "image/png"
-    WEBP = "image/webp"
