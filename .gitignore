@@ -1,0 +1,62 @@
+# Environment files & secrets (NEVER commit real credentials or API keys)
+.env
+.env.*
+!.env.example
+!.env.*.example
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Local AI agent runtime artifacts
+.github/modernize/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+dist/
+build/
+*.egg-info/
+
+# Node / Frontend (React + Vite)
+node_modules/
+frontend/dist/
+coverage/
+.vite/
+*.tsbuildinfo
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+
+# AWS / IaC local artifacts
+.aws-sam/
+aws/build/
+aws/infrastructure/samconfig.toml
+aws/infrastructure/parameters/*.json
+!aws/infrastructure/parameters/*.json.example
+samconfig.toml.bak
+*.tfstate
+*.tfstate.*
+.terraform/
+
+# Logs & temporary files
+*.log
+*.tmp
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/

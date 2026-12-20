@@ -1,0 +1,921 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  PawShield Phase 1 Infrastructure (Member 4 - AWS/DevOps).
+  Provisions private S3 image storage with S3 ObjectCreated trigger, DynamoDB tables + GSIs,
+  API Gateway HTTP API -> FastAPI/Mangum Backend Lambda, AI Processing Lambda + SQS DLQ,
+  least-privilege IAM roles, CloudWatch log groups/alarms, and optional SNS alerts.
+  Do NOT deploy without team approval, confirmed AWS account/region, and merged app branches.
+
+Parameters:
+  Environment:
+    Type: String
+    AllowedValues: [dev, prod]
+    Default: dev
+    Description: Target deployment environment (strictly separated stacks; do not deploy prod in Phase 1).
+
+  ResourcePrefix:
+    Type: String
+    Default: pawshield
+    AllowedPattern: '^[a-z][a-z0-9-]{1,20}$'
+    Description: Naming prefix applied to stack resources.
+
+  OwnerTag:
+    Type: String
+    Default: pawshield-team
+    Description: Value for the Owner resource tag (e.g., team or cost-center label).
+
+  ImagesBucketName:
+    Type: String
+    Default: ''
+    Description: >
+      Optional explicit private S3 bucket name override. When empty, defaults to
+      <ResourcePrefix>-images-<Environment>-<AWS::AccountId>-<AWS::Region>.
+
+  LambdaRuntime:
+    Type: String
+    AllowedValues: [python3.11, python3.12]
+    Default: python3.11
+    Description: Python Lambda runtime shared by Backend and AI Processing functions.
+
+  LambdaEphemeralStorageMb:
+    Type: Number
+    Default: 512
+    MinValue: 512
+    MaxValue: 2048
+    Description: Ephemeral /tmp storage size in MiB for Lambda functions.
+
+  BackendLambdaMemoryMb:
+    Type: Number
+    Default: 512
+    MinValue: 256
+    MaxValue: 3008
+    Description: Memory allocation in MiB for BackendApiFunction.
+
+  BackendLambdaTimeoutSeconds:
+    Type: Number
+    Default: 15
+    MinValue: 3
+    MaxValue: 15
+    Description: >
+      Timeout in seconds for BackendApiFunction (capped at 15s to stay aligned with
+      BackendApiIntegration.TimeoutInMillis: 15000).
+
+  ProcessingLambdaMemoryMb:
+    Type: Number
+    Default: 512
+    MinValue: 256
+    MaxValue: 3008
+    Description: Memory allocation in MiB for ProcessingFunction.
+
+  ProcessingLambdaTimeoutSeconds:
+    Type: Number
+    Default: 60
+    MinValue: 15
+    MaxValue: 300
+    Description: Timeout in seconds for ProcessingFunction (covers Rekognition + bounded weather retries).
+
+  ProcessingReservedConcurrency:
+    Type: Number
+    Default: 0
+    MinValue: 0
+    MaxValue: 100
+    Description: >
+      Optional reserved concurrency cap for ProcessingFunction to protect weather API quotas
+      and limit Rekognition spend. 0 leaves concurrency unset (safe default for accounts with low quotas).
+
+  ProcessingInvocationSpikeThreshold:
+    Type: Number
+    Default: 200
+    MinValue: 10
+    MaxValue: 10000
+    Description: 5-minute invocation count alarm threshold for runaway/cost-spike detection.
+
+  AllowedCorsOrigins:
+    Type: CommaDelimitedList
+    Description: >
+      Explicit HTTPS frontend origins for API Gateway, FastAPI CORS, and S3 presigned PUT CORS.
+      Never use '*' in dev or prod; never use localhost in prod.
+
+  AuthMode:
+    Type: String
+    AllowedValues: [disabled, jwt_hs256, cognito]
+    Default: disabled
+    Description: >
+      Backend AUTH_MODE (decision D1). local_dev is intentionally excluded in AWS.
+
+  JwtSecretParameterName:
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^/[A-Za-z0-9/_.-]+$'
+    ConstraintDescription: Must be empty or an SSM parameter path starting with '/'.
+    Description: >
+      Optional SSM Parameter Store path (SecureString) for JWT_SECRET_KEY when AuthMode=jwt_hs256.
+      Leave empty when AuthMode is not jwt_hs256. Never pass plaintext secrets as parameters.
+
+  CognitoUserPoolId:
+    Type: String
+    Default: ''
+    Description: Optional Cognito User Pool ID when AuthMode=cognito.
+
+  CognitoAppClientId:
+    Type: String
+    Default: ''
+    Description: Optional Cognito App Client ID when AuthMode=cognito.
+
+  WeatherProvider:
+    Type: String
+    AllowedValues: [openweathermap, open_meteo]
+    Default: openweathermap
+    Description: Primary weather provider supported by ai-service (no mock in AWS).
+
+  WeatherFallbackProvider:
+    Type: String
+    AllowedValues: [none, openweathermap, open_meteo]
+    Default: open_meteo
+    Description: Optional fallback weather provider for transient outages/rate limits.
+
+  WeatherApiKeyParameterName:
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^/[A-Za-z0-9/_.-]+$'
+    ConstraintDescription: Must be empty or an SSM parameter path starting with '/'.
+    Description: >
+      Optional SSM Parameter Store path (SecureString) holding the OpenWeatherMap API key.
+      Read securely at runtime/deploy; never hardcoded or logged.
+
+  PresignedUrlTtlSeconds:
+    Type: Number
+    Default: 300
+    MinValue: 60
+    MaxValue: 900
+    Description: Expiry window for short-lived S3 presigned PUT/GET URLs.
+
+  MaxImageSizeBytes:
+    Type: Number
+    Default: 10485760
+    MinValue: 1048576
+    MaxValue: 15728640
+    Description: Max uploaded image size (default 10 MiB; aligned with backend and below Rekognition S3 15 MiB limit).
+
+  EnableSnsAlerts:
+    Type: String
+    AllowedValues: ['true', 'false']
+    Default: 'false'
+    Description: Create optional SNS topic for CloudWatch alarms and future rescue alerts (decision D6).
+
+  AlertEmail:
+    Type: String
+    Default: ''
+    Description: Optional email subscription for AlertsTopic when EnableSnsAlerts=true.
+
+Conditions:
+  IsProd: !Equals [!Ref Environment, prod]
+  HasAlertTopic: !Equals [!Ref EnableSnsAlerts, 'true']
+  HasAlertEmail: !And [!Condition HasAlertTopic, !Not [!Equals [!Ref AlertEmail, '']]]
+  HasWeatherKeyParam: !Not [!Equals [!Ref WeatherApiKeyParameterName, '']]
+  HasJwtSecretParam: !Not [!Equals [!Ref JwtSecretParameterName, '']]
+  HasCustomBucketName: !Not [!Equals [!Ref ImagesBucketName, '']]
+  HasReservedConcurrency: !Not [!Equals [!Ref ProcessingReservedConcurrency, 0]]
+
+Globals:
+  Function:
+    Runtime: !Ref LambdaRuntime
+    Architectures: [x86_64]
+    EphemeralStorage:
+      Size: !Ref LambdaEphemeralStorageMb
+    Tags:
+      Project: !Ref ResourcePrefix
+      Environment: !Ref Environment
+      Owner: !Ref OwnerTag
+      ManagedBy: sam
+
+Resources:
+  # ---------------------------------------------------------------------------
+  # Private S3 Image Storage (Block Public Access + HTTPS-only + SSE-S3)
+  # ---------------------------------------------------------------------------
+  ImagesBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: !If [IsProd, Retain, Delete]
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !If
+        - HasCustomBucketName
+        - !Ref ImagesBucketName
+        - !Sub '${ResourcePrefix}-images-${Environment}-${AWS::AccountId}-${AWS::Region}'
+      Tags:
+        - Key: Project
+          Value: !Ref ResourcePrefix
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Owner
+          Value: !Ref OwnerTag
+        - Key: ManagedBy
+          Value: sam
+        - Key: Component
+          Value: image-storage
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      CorsConfiguration:
+        CorsRules:
+          - Id: PresignedPutUploadOnly
+            AllowedOrigins: !Ref AllowedCorsOrigins
+            AllowedMethods: [PUT]
+            AllowedHeaders: [Content-Type]
+            MaxAge: 300
+      LifecycleConfiguration:
+        Rules:
+          - Id: AbortIncompleteMultipartUploads
+            Status: Enabled
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 1
+      NotificationConfiguration:
+        LambdaConfigurations:
+          # Intentionally filter prefix 'reports/' without excluding extensions so
+          # unsupported uploads (e.g., WebP) invoke AI processing and transition to
+          # explicit status='failed' instead of remaining stuck in 'processing'.
+          - Event: s3:ObjectCreated:*
+            Filter:
+              S3Key:
+                Rules:
+                  - Name: prefix
+                    Value: reports/
+            Function: !GetAtt ProcessingFunction.Arn
+    DependsOn:
+      - ProcessingInvokePermission
+
+  ImagesBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref ImagesBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: EnforceHttpsOnly
+            Effect: Deny
+            Principal: '*'
+            Action: 's3:*'
+            Resource:
+              - !GetAtt ImagesBucket.Arn
+              - !Sub '${ImagesBucket.Arn}/*'
+            Condition:
+              Bool:
+                aws:SecureTransport: 'false'
+
+  # ---------------------------------------------------------------------------
+  # DynamoDB Tables (aligned with docs/DATABASE_SCHEMA.md)
+  # ---------------------------------------------------------------------------
+  ReportsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: !If [IsProd, Retain, Delete]
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: !Sub '${ResourcePrefix}-reports-${Environment}'
+      Tags:
+        - Key: Project
+          Value: !Ref ResourcePrefix
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Owner
+          Value: !Ref OwnerTag
+        - Key: ManagedBy
+          Value: sam
+        - Key: Component
+          Value: backend-data
+      BillingMode: PAY_PER_REQUEST
+      SSESpecification:
+        SSEEnabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: !If [IsProd, true, false]
+      AttributeDefinitions:
+        - AttributeName: report_id
+          AttributeType: S
+        - AttributeName: status
+          AttributeType: S
+        - AttributeName: created_at
+          AttributeType: S
+      KeySchema:
+        - AttributeName: report_id
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: gsi_status_created_at
+          KeySchema:
+            - AttributeName: status
+              KeyType: HASH
+            - AttributeName: created_at
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  VolunteersTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: !If [IsProd, Retain, Delete]
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: !Sub '${ResourcePrefix}-volunteers-${Environment}'
+      Tags:
+        - Key: Project
+          Value: !Ref ResourcePrefix
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Owner
+          Value: !Ref OwnerTag
+        - Key: ManagedBy
+          Value: sam
+        - Key: Component
+          Value: backend-data
+      BillingMode: PAY_PER_REQUEST
+      SSESpecification:
+        SSEEnabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: !If [IsProd, true, false]
+      AttributeDefinitions:
+        - AttributeName: volunteer_id
+          AttributeType: S
+        - AttributeName: availability
+          AttributeType: S
+        - AttributeName: updated_at
+          AttributeType: S
+      KeySchema:
+        - AttributeName: volunteer_id
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: gsi_availability
+          KeySchema:
+            - AttributeName: availability
+              KeyType: HASH
+            - AttributeName: updated_at
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  # ---------------------------------------------------------------------------
+  # SQS Dead-Letter Queue for AI Processing Failures
+  # ---------------------------------------------------------------------------
+  ProcessingDLQ:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub '${ResourcePrefix}-processing-dlq-${Environment}'
+      MessageRetentionPeriod: 1209600 # 14 days
+      SqsManagedSseEnabled: true
+      Tags:
+        - Key: Project
+          Value: !Ref ResourcePrefix
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Owner
+          Value: !Ref OwnerTag
+        - Key: ManagedBy
+          Value: sam
+        - Key: Component
+          Value: ai-processing
+
+  # ---------------------------------------------------------------------------
+  # Backend HTTP API Lambda (Member 2: FastAPI + Mangum)
+  # ---------------------------------------------------------------------------
+  BackendApiRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub '${ResourcePrefix}-backend-api-role-${Environment}'
+      Tags:
+        - Key: Project
+          Value: !Ref ResourcePrefix
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Owner
+          Value: !Ref OwnerTag
+        - Key: ManagedBy
+          Value: sam
+        - Key: Component
+          Value: backend-api
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: BackendLeastPrivilege
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: CloudWatchLogs
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub '${BackendApiLogGroup.Arn}:*'
+              - Sid: ReportsTableAccess
+                Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:UpdateItem
+                  - dynamodb:Query
+                  - dynamodb:Scan # Required only until unfiltered GET /reports uses a GSI
+                Resource:
+                  - !GetAtt ReportsTable.Arn
+                  - !Sub '${ReportsTable.Arn}/index/gsi_status_created_at'
+              - Sid: VolunteersTableAccess
+                Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:Query
+                Resource:
+                  - !GetAtt VolunteersTable.Arn
+                  - !Sub '${VolunteersTable.Arn}/index/gsi_availability'
+              - Sid: PrivateImagesPresignAndHead
+                Effect: Allow
+                Action:
+                  - s3:PutObject
+                  - s3:GetObject # Required for HeadObject verification and optional presigned GET
+                Resource: !If
+                  - HasCustomBucketName
+                  - !Sub 'arn:aws:s3:::${ImagesBucketName}/reports/*'
+                  - !Sub 'arn:aws:s3:::${ResourcePrefix}-images-${Environment}-${AWS::AccountId}-${AWS::Region}/reports/*'
+              - !If
+                - HasJwtSecretParam
+                - Sid: ReadJwtSecretParameter
+                  Effect: Allow
+                  Action:
+                    - ssm:GetParameter
+                  Resource: !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${JwtSecretParameterName}'
+                - !Ref 'AWS::NoValue'
+
+  BackendApiLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${ResourcePrefix}-backend-api-${Environment}'
+      RetentionInDays: !If [IsProd, 30, 14]
+
+  BackendApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub '${ResourcePrefix}-backend-api-${Environment}'
+      Description: PawShield FastAPI backend deployed via Mangum behind API Gateway HTTP API.
+      # Bundle assembled via aws/scripts/build_lambda_bundles.ps1
+      # (backend/app + ai-service/{care_gap,matching,weather,core,schemas} for /heatmap).
+      CodeUri: ../build/backend/
+      Handler: app.main.handler
+      Role: !GetAtt BackendApiRole.Arn
+      MemorySize: !Ref BackendLambdaMemoryMb
+      Timeout: !Ref BackendLambdaTimeoutSeconds
+      Environment:
+        Variables:
+          APP_ENV: !Ref Environment
+          LOG_LEVEL: !If [IsProd, INFO, DEBUG]
+          USE_MOCK_AWS: 'false'
+          REPORTS_TABLE_NAME: !Ref ReportsTable
+          VOLUNTEERS_TABLE_NAME: !Ref VolunteersTable
+          REPORTS_STATUS_INDEX_NAME: gsi_status_created_at
+          VOLUNTEERS_AVAILABILITY_INDEX_NAME: gsi_availability
+          S3_IMAGES_BUCKET: !If
+            - HasCustomBucketName
+            - !Ref ImagesBucketName
+            - !Sub '${ResourcePrefix}-images-${Environment}-${AWS::AccountId}-${AWS::Region}'
+          PRESIGNED_URL_TTL_SECONDS: !Ref PresignedUrlTtlSeconds
+          MAX_IMAGE_SIZE_BYTES: !Ref MaxImageSizeBytes
+          # Override restricts browser uploads to Rekognition-supported MIME types until R10 resolved.
+          ALLOWED_IMAGE_CONTENT_TYPES: 'image/jpeg,image/png'
+          CORS_ALLOW_ORIGINS: !Join [',', !Ref AllowedCorsOrigins]
+          AUTH_MODE: !Ref AuthMode
+          COGNITO_USER_POOL_ID: !Ref CognitoUserPoolId
+          COGNITO_APP_CLIENT_ID: !Ref CognitoAppClientId
+          JWT_SECRET_PARAMETER_NAME: !Ref JwtSecretParameterName
+
+  PawShieldHttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      Name: !Sub '${ResourcePrefix}-http-api-${Environment}'
+      StageName: '$default'
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 50
+        ThrottlingRateLimit: 25
+      CorsConfiguration:
+        AllowOrigins: !Ref AllowedCorsOrigins
+        AllowMethods: [GET, POST, PATCH, OPTIONS]
+        AllowHeaders: [Authorization, Content-Type, X-Request-ID]
+        ExposeHeaders: [X-Request-ID]
+        AllowCredentials: false
+      AccessLogSettings:
+        DestinationArn: !GetAtt HttpApiAccessLogGroup.Arn
+        Format: '{"requestId":"$context.requestId","ip":"$context.identity.sourceIp","method":"$context.httpMethod","path":"$context.path","status":"$context.status","latencyMs":"$context.integrationLatency"}'
+
+  HttpApiAccessLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/apigateway/${ResourcePrefix}-http-api-${Environment}'
+      RetentionInDays: !If [IsProd, 30, 14]
+
+  BackendApiRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref PawShieldHttpApi
+      RouteKey: '$default'
+      Target: !Sub 'integrations/${BackendApiIntegration}'
+
+  BackendApiIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref PawShieldHttpApi
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !GetAtt BackendApiFunction.Arn
+      PayloadFormatVersion: '2.0'
+      TimeoutInMillis: 15000
+
+  BackendApiInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref BackendApiFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub 'arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${PawShieldHttpApi}/*/*'
+
+  # ---------------------------------------------------------------------------
+  # AI Processing Lambda (Member 3 handler wired to Member 2 persistence boundary)
+  # ---------------------------------------------------------------------------
+  ProcessingRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub '${ResourcePrefix}-processing-role-${Environment}'
+      Tags:
+        - Key: Project
+          Value: !Ref ResourcePrefix
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Owner
+          Value: !Ref OwnerTag
+        - Key: ManagedBy
+          Value: sam
+        - Key: Component
+          Value: ai-processing
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: ProcessingLeastPrivilege
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: CloudWatchLogs
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub '${ProcessingLogGroup.Arn}:*'
+              - Sid: ReadUploadedReportImagesOnly
+                Effect: Allow
+                Action:
+                  - s3:GetObject
+                Resource: !If
+                  - HasCustomBucketName
+                  - !Sub 'arn:aws:s3:::${ImagesBucketName}/reports/*'
+                  - !Sub 'arn:aws:s3:::${ResourcePrefix}-images-${Environment}-${AWS::AccountId}-${AWS::Region}/reports/*'
+              - Sid: RekognitionDetectLabelsOnly
+                Effect: Allow
+                Action:
+                  - rekognition:DetectLabels
+                # Rekognition DetectLabels does not support resource-level ARN scoping in IAM.
+                # Constrained to the deployed AWS region via aws:RequestedRegion condition.
+                Resource: '*'
+                Condition:
+                  StringEquals:
+                    aws:RequestedRegion: !Ref 'AWS::Region'
+              - Sid: ReportsLookupAndConditionalUpdateOnly
+                Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:UpdateItem
+                Resource: !GetAtt ReportsTable.Arn
+              - Sid: SendFailedEventsToDLQ
+                Effect: Allow
+                Action:
+                  - sqs:SendMessage
+                Resource: !GetAtt ProcessingDLQ.Arn
+              - !If
+                - HasWeatherKeyParam
+                - Sid: ReadWeatherApiKeyParameter
+                  Effect: Allow
+                  Action:
+                    - ssm:GetParameter
+                  Resource: !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${WeatherApiKeyParameterName}'
+                - !Ref 'AWS::NoValue'
+
+  ProcessingLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${ResourcePrefix}-processing-${Environment}'
+      RetentionInDays: !If [IsProd, 30, 14]
+
+  ProcessingFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub '${ResourcePrefix}-processing-${Environment}'
+      Description: >
+        S3 ObjectCreated processor invoking Member 3 ai-service handler wired to
+        Member 2 approved DynamoDB persistence boundary. No business logic here.
+      # Bundle assembled via aws/scripts/build_lambda_bundles.ps1
+      # (processing_entrypoint.py + ai-service + backend/app).
+      CodeUri: ../build/processing/
+      Handler: processing_entrypoint.lambda_handler
+      Role: !GetAtt ProcessingRole.Arn
+      MemorySize: !Ref ProcessingLambdaMemoryMb
+      Timeout: !Ref ProcessingLambdaTimeoutSeconds
+      ReservedConcurrentExecutions: !If
+        - HasReservedConcurrency
+        - !Ref ProcessingReservedConcurrency
+        - !Ref 'AWS::NoValue'
+      # Use EventInvokeConfig.OnFailure (NOT legacy DeadLetterQueue) for async S3 invocations
+      # to avoid duplicate failure messages in ProcessingDLQ and preserve richer error context.
+      EventInvokeConfig:
+        MaximumEventAgeInSeconds: 300
+        MaximumRetryAttempts: 2
+        DestinationConfig:
+          OnFailure:
+            Type: SQS
+            Destination: !GetAtt ProcessingDLQ.Arn
+      Environment:
+        Variables:
+          APP_ENV: !Ref Environment
+          LOG_LEVEL: !If [IsProd, INFO, DEBUG]
+          REPORTS_TABLE_NAME: !Ref ReportsTable
+          REPORTS_STATUS_INDEX_NAME: gsi_status_created_at
+          # Canonical + transition alias (OPEN_DECISIONS.md R1)
+          S3_IMAGES_BUCKET: !If
+            - HasCustomBucketName
+            - !Ref ImagesBucketName
+            - !Sub '${ResourcePrefix}-images-${Environment}-${AWS::AccountId}-${AWS::Region}'
+          UPLOAD_BUCKET: !If
+            - HasCustomBucketName
+            - !Ref ImagesBucketName
+            - !Sub '${ResourcePrefix}-images-${Environment}-${AWS::AccountId}-${AWS::Region}'
+          UPLOAD_PREFIX: 'reports/'
+          MAX_IMAGE_SIZE_BYTES: !Ref MaxImageSizeBytes
+          REKOGNITION_MAX_LABELS: '15'
+          REKOGNITION_MIN_CONFIDENCE: '50.0'
+          ANIMAL_CONFIDENCE_THRESHOLD: '70.0'
+          WEATHER_PROVIDER: !Ref WeatherProvider
+          WEATHER_FALLBACK_PROVIDER: !Ref WeatherFallbackProvider
+          WEATHER_API_KEY_PARAMETER_NAME: !Ref WeatherApiKeyParameterName
+          WEATHER_TIMEOUT_SECONDS: '5.0'
+          WEATHER_MAX_RETRIES: '2'
+          WEATHER_CACHE_TTL_SECONDS: '600.0'
+          SCORING_MISSING_DATA_POLICY: 'require_weather_for_score'
+          CARE_GAP_RADIUS_KM: '2.0'
+          CARE_GAP_MIN_CLUSTER_SIZE: '1'
+
+  ProcessingInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref ProcessingFunction
+      Action: lambda:InvokeFunction
+      Principal: s3.amazonaws.com
+      SourceAccount: !Ref 'AWS::AccountId'
+      SourceArn: !If
+        - HasCustomBucketName
+        - !Sub 'arn:aws:s3:::${ImagesBucketName}'
+        - !Sub 'arn:aws:s3:::${ResourcePrefix}-images-${Environment}-${AWS::AccountId}-${AWS::Region}'
+
+  # ---------------------------------------------------------------------------
+  # Optional SNS Topic (Decision D6 - disabled by default)
+  # ---------------------------------------------------------------------------
+  AlertsTopic:
+    Type: AWS::SNS::Topic
+    Condition: HasAlertTopic
+    Properties:
+      TopicName: !Sub '${ResourcePrefix}-alerts-${Environment}'
+      KmsMasterKeyId: alias/aws/sns
+      Tags:
+        - Key: Project
+          Value: !Ref ResourcePrefix
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Owner
+          Value: !Ref OwnerTag
+        - Key: ManagedBy
+          Value: sam
+        - Key: Component
+          Value: ops-alerts
+
+  AlertsEmailSubscription:
+    Type: AWS::SNS::Subscription
+    Condition: HasAlertEmail
+    Properties:
+      TopicArn: !Ref AlertsTopic
+      Protocol: email
+      Endpoint: !Ref AlertEmail
+
+  # ---------------------------------------------------------------------------
+  # CloudWatch Operational Alarms
+  # ---------------------------------------------------------------------------
+  BackendApiErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${ResourcePrefix}-backend-api-errors-${Environment}'
+      AlarmDescription: Triggers when Backend API Lambda records errors in a 5-minute window.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref BackendApiFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [HasAlertTopic, [!Ref AlertsTopic], []]
+
+  ProcessingErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${ResourcePrefix}-processing-errors-${Environment}'
+      AlarmDescription: Triggers when AI Processing Lambda records unhandled errors.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref ProcessingFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [HasAlertTopic, [!Ref AlertsTopic], []]
+
+  ProcessingDLQAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${ResourcePrefix}-processing-dlq-depth-${Environment}'
+      AlarmDescription: Triggers when any failed S3 processing event lands in the DLQ.
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions:
+        - Name: QueueName
+          Value: !GetAtt ProcessingDLQ.QueueName
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [HasAlertTopic, [!Ref AlertsTopic], []]
+
+  ProcessingThrottlesAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${ResourcePrefix}-processing-throttles-${Environment}'
+      AlarmDescription: Triggers when AI Processing Lambda is throttled.
+      Namespace: AWS/Lambda
+      MetricName: Throttles
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref ProcessingFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [HasAlertTopic, [!Ref AlertsTopic], []]
+
+  ProcessingDurationAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${ResourcePrefix}-processing-duration-${Environment}'
+      AlarmDescription: Triggers when average ProcessingFunction duration nears timeout (45s).
+      Namespace: AWS/Lambda
+      MetricName: Duration
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref ProcessingFunction
+      Statistic: Average
+      Period: 300
+      EvaluationPeriods: 2
+      Threshold: 45000
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [HasAlertTopic, [!Ref AlertsTopic], []]
+
+  ProcessingInvocationsSpikeAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${ResourcePrefix}-processing-invocation-spike-${Environment}'
+      AlarmDescription: Runaway/cost-spike guardrail when ProcessingFunction invocations surge.
+      Namespace: AWS/Lambda
+      MetricName: Invocations
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref ProcessingFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: !Ref ProcessingInvocationSpikeThreshold
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [HasAlertTopic, [!Ref AlertsTopic], []]
+
+  BackendApiThrottlesAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${ResourcePrefix}-backend-api-throttles-${Environment}'
+      AlarmDescription: Triggers when Backend API Lambda is throttled.
+      Namespace: AWS/Lambda
+      MetricName: Throttles
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref BackendApiFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [HasAlertTopic, [!Ref AlertsTopic], []]
+
+Outputs:
+  # --- Frontend & Shared ---
+  ApiEndpoint:
+    Description: Base HTTPS URL for PawShield API Gateway HTTP API (set as VITE_API_BASE_URL).
+    Value: !Sub 'https://${PawShieldHttpApi}.execute-api.${AWS::Region}.amazonaws.com'
+  AwsRegion:
+    Description: Deployed AWS region (needed by Member 2 backend & Member 3 AI service).
+    Value: !Ref 'AWS::Region'
+
+  # --- Member 2 (Backend) ---
+  ImagesBucketName:
+    Description: Private S3 bucket name for report images (S3_IMAGES_BUCKET).
+    Value: !Ref ImagesBucket
+  ImagesKeyConvention:
+    Description: Approved S3 object key pattern generated by Member 2 backend (matches report-schema.json).
+    Value: 'reports/{report_id}/{uuid4_hex}.{ext}'
+  ImagesAllowedContentTypes:
+    Description: Image MIME types permitted for AWS uploads (Rekognition DetectLabels compatibility; see R10).
+    Value: 'image/jpeg,image/png'
+  ImagesCorsAllowedMethods:
+    Description: HTTP methods allowed by S3 CORS for direct browser uploads.
+    Value: 'PUT'
+  ImagesCorsAllowedHeaders:
+    Description: Request headers allowed by S3 CORS (must match presigned PUT signing params).
+    Value: 'Content-Type'
+  ReportsTableName:
+    Description: DynamoDB reports table name (REPORTS_TABLE_NAME).
+    Value: !Ref ReportsTable
+  VolunteersTableName:
+    Description: DynamoDB volunteers table name (VOLUNTEERS_TABLE_NAME).
+    Value: !Ref VolunteersTable
+  ReportsStatusIndexName:
+    Description: Reports status GSI name (REPORTS_STATUS_INDEX_NAME).
+    Value: gsi_status_created_at
+  VolunteersAvailabilityIndexName:
+    Description: Volunteers availability GSI name (VOLUNTEERS_AVAILABILITY_INDEX_NAME).
+    Value: gsi_availability
+  PresignedUrlTtlSeconds:
+    Description: Configured presigned PUT/GET URL TTL in seconds.
+    Value: !Ref PresignedUrlTtlSeconds
+  MaxImageSizeBytes:
+    Description: Configured max image size in bytes shared by backend and AI processing.
+    Value: !Ref MaxImageSizeBytes
+  BackendApiFunctionName:
+    Description: Backend FastAPI/Mangum Lambda function name.
+    Value: !Ref BackendApiFunction
+
+  # --- Member 3 (AI Processing) ---
+  ProcessingFunctionName:
+    Description: AI Processing Lambda function name.
+    Value: !Ref ProcessingFunction
+  ProcessingRuntime:
+    Description: Python Lambda runtime configured for ProcessingFunction.
+    Value: !Ref LambdaRuntime
+  ProcessingHandler:
+    Description: Lambda entrypoint handler path (delegates to Member 3 create_handler).
+    Value: processing_entrypoint.lambda_handler
+  ProcessingUploadPrefix:
+    Description: S3 prefix watched by ProcessingFunction (no recursive writes).
+    Value: 'reports/'
+  ProcessingTimeoutSeconds:
+    Description: Configured ProcessingFunction timeout in seconds.
+    Value: !Ref ProcessingLambdaTimeoutSeconds
+  ProcessingMemoryMb:
+    Description: Configured ProcessingFunction memory in MiB.
+    Value: !Ref ProcessingLambdaMemoryMb
+  ProcessingDLQUrl:
+    Description: SQS Dead-Letter Queue URL for failed S3 processing events.
+    Value: !Ref ProcessingDLQ

@@ -1,0 +1,95 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pawshield.local/schemas/ai-result-schema.json",
+  "title": "PawShield AI Processing Result",
+  "description": "Canonical output returned by ai-service processing handler (Phase 0 proposal).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "report_id",
+    "animal_type",
+    "rekognition_labels",
+    "weather",
+    "vulnerability_score",
+    "risk_level",
+    "processing_status"
+  ],
+  "properties": {
+    "report_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "animal_type": {
+      "type": "string",
+      "enum": ["dog", "cat", "other", "unknown"]
+    },
+    "rekognition_labels": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "confidence"],
+        "properties": {
+          "name": { "type": "string" },
+          "confidence": { "type": "number", "minimum": 0, "maximum": 100 }
+        }
+      }
+    },
+    "weather": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["temperature_c", "condition", "precipitation"],
+      "properties": {
+        "temperature_c": { "type": ["number", "null"] },
+        "condition": { "type": "string" },
+        "precipitation": { "type": ["number", "null"], "minimum": 0 }
+      }
+    },
+    "vulnerability_score": {
+      "type": ["integer", "null"],
+      "minimum": 0,
+      "maximum": 100
+    },
+    "risk_level": {
+      "type": ["string", "null"],
+      "enum": ["low", "medium", "high", "critical", null]
+    },
+    "processing_status": {
+      "type": "string",
+      "enum": ["completed", "partial", "failed"]
+    },
+    "score_factors": {
+      "type": "array",
+      "description": "Optional explainability breakdown for the deterministic vulnerability score.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["factor", "points", "reason"],
+        "properties": {
+          "factor": { "type": "string" },
+          "points": { "type": "number" },
+          "reason": { "type": "string" }
+        }
+      }
+    },
+    "error_message": {
+      "type": ["string", "null"],
+      "description": "Structured error detail when processing_status is partial or failed."
+    }
+  },
+  "examples": [
+    {
+      "report_id": "550e8400-e29b-41d4-a716-446655440000",
+      "animal_type": "dog",
+      "rekognition_labels": [{ "name": "Dog", "confidence": 98.5 }],
+      "weather": {
+        "temperature_c": 5,
+        "condition": "cold",
+        "precipitation": 0
+      },
+      "vulnerability_score": 85,
+      "risk_level": "critical",
+      "processing_status": "completed"
+    }
+  ]
+}
