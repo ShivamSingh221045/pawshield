@@ -1,0 +1,7 @@
+# Runtime dependencies for PawShield backend (Member 2)
+fastapi>=0.115.0        # HTTP API framework and OpenAPI generation
+pydantic>=2.7.0         # Request/response schema validation
+pydantic-settings>=2.2.0 # Typed environment variable configuration
+uvicorn[standard]>=0.30.0 # Local ASGI server
+boto3>=1.35.0           # AWS SDK for DynamoDB and private S3 presigning
+mangum>=0.17.0          # ASGI-to-AWS Lambda/API Gateway adapter

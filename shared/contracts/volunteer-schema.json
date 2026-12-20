@@ -1,0 +1,76 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pawshield.local/schemas/volunteer-schema.json",
+  "title": "PawShield Volunteer",
+  "description": "Canonical logical representation of a volunteer profile (Phase 0 proposal).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "volunteer_id",
+    "name",
+    "latitude",
+    "longitude",
+    "max_radius_km",
+    "availability",
+    "created_at",
+    "updated_at"
+  ],
+  "properties": {
+    "volunteer_id": {
+      "type": "string",
+      "description": "Unique volunteer identifier (linked to auth subject in production)."
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120
+    },
+    "contact_info": {
+      "type": ["string", "null"],
+      "maxLength": 200,
+      "description": "Private email or phone. Never exposed in public endpoints."
+    },
+    "latitude": {
+      "type": "number",
+      "minimum": -90,
+      "maximum": 90
+    },
+    "longitude": {
+      "type": "number",
+      "minimum": -180,
+      "maximum": 180
+    },
+    "max_radius_km": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "maximum": 100
+    },
+    "availability": {
+      "type": "string",
+      "enum": ["available", "unavailable"]
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "UTC ISO-8601 timestamp."
+    },
+    "updated_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "UTC ISO-8601 timestamp."
+    }
+  },
+  "examples": [
+    {
+      "volunteer_id": "vol-12345",
+      "name": "Asha Verma",
+      "contact_info": "asha@example.org",
+      "latitude": 26.765,
+      "longitude": 83.37,
+      "max_radius_km": 10,
+      "availability": "available",
+      "created_at": "2026-12-19T12:00:00Z",
+      "updated_at": "2026-12-19T12:00:00Z"
+    }
+  ]
+}
