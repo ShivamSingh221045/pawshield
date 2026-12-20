@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Routes, Route, NavLink, Link, useLocation } from "react-router-dom";
 import { PawPrint, Menu, X, ArrowUpRight, MapPin, ShieldCheck, HeartHandshake, Snowflake, Plus, Search, Bell, ChevronRight } from "lucide-react";
-import { demoReports } from "./data/demo";
+import { api, USE_MOCK_API } from "./data/api";
+import { adaptReports } from "./data/reportAdapter";
 import ReportPage from "./pages/ReportPage";
 import MapPage from "./pages/MapPage";
 import VolunteerPage from "./pages/VolunteerPage";
@@ -31,7 +32,9 @@ function Footer() {
 
 function Home() {
   const [filter,setFilter]=useState("All");
-  const shown=demoReports.filter(r=>filter==="All"||r.risk===filter);
+  const [reports,setReports]=useState([]);
+  useEffect(()=>{let active=true;api.listReports().then(payload=>{if(active)setReports(adaptReports(payload));}).catch(()=>{});return()=>{active=false;};},[]);
+  const shown=reports.filter(r=>filter==="All"||r.risk===filter);
   return <main>
     <section className="hero">
       <div className="hero-bg-orb orb-one"></div><div className="hero-bg-orb orb-two"></div>
@@ -40,7 +43,7 @@ function Home() {
           <div className="eyebrow light"><Snowflake size={14}/> WINTER CAN BE HARSH. KINDNESS CAN BE WARM.</div>
           <h1>Every paw<br/><em>deserves warmth.</em></h1>
           <p className="hero-lead">Spot an animal struggling in the cold? Let’s turn that moment of concern into a little more care, one report at a time.</p>
-          <div className="hero-actions"><Link to="/report" className="btn btn-coral">Report an animal <ArrowUpRight size={17}/></Link><Link to="/map" className="btn btn-glass">Explore live map <MapPin size={16}/></Link></div>
+          <div className="hero-actions"><Link to="/report" className="btn btn-coral">Report an animal <ArrowUpRight size={17}/></Link><Link to="/map" className="btn btn-glass">Explore case map <MapPin size={16}/></Link></div>
           <div className="hero-note"><span className="note-dot"></span> A community-powered winter protection network</div>
         </div>
         <div className="hero-visual">
@@ -49,7 +52,7 @@ function Home() {
           <div className="snow-tag"><Snowflake size={16}/> WINTER CARE</div>
         </div>
       </div>
-      <div className="hero-bottom"><span>BUILT FOR THE ONES WITHOUT A VOICE</span><span>GORAKHPUR, INDIA · DEMO EXPERIENCE</span></div>
+      <div className="hero-bottom"><span>BUILT FOR THE ONES WITHOUT A VOICE</span><span>GORAKHPUR, INDIA · {USE_MOCK_API?"MOCK EXPERIENCE":"LIVE API"}</span></div>
     </section>
 
     <section className="trust-row"><div><ShieldCheck/><span><b>Thoughtful reporting</b><small>Share what you see</small></span></div><div><MapPin/><span><b>Location-aware</b><small>Help starts close by</small></span></div><div><HeartHandshake/><span><b>Community-led</b><small>People helping paws</small></span></div></section>
@@ -59,12 +62,12 @@ function Home() {
     </section>
 
     <section className="section cases-section"><div className="section-heading"><div><div className="eyebrow">A WINDOW INTO THE COMMUNITY</div><h2>Cases that need <em>care.</em></h2></div><Link className="text-link" to="/map">Explore all cases <ArrowUpRight size={16}/></Link></div>
-      <div className="filter-row">{["All","High","Medium","Low"].map(f=><button key={f} className={filter===f?"filter-chip selected":"filter-chip"} onClick={()=>setFilter(f)}>{f==="All"?"All reports":`${f} priority`}</button>)}<span className="demo-label">DEMO REPORTS</span></div>
-      <div className="case-grid">{shown.slice(0,3).map(r=><Link to={`/reports/${r.id}`} className="case-card" key={r.id}><div className="case-photo"><img src={r.image} alt={r.animal}/><span className={`risk-pill ${r.risk.toLowerCase()}`}>{r.risk} priority</span></div><div className="case-body"><div className="case-meta"><span>{r.id}</span><span>{r.age}</span></div><h3>{r.title}</h3><p><MapPin size={14}/>{r.place}</p><div className="case-bottom"><span className={`status-dot ${r.status==="Resolved"?"done":""}`}>{r.status}</span><span className="arrow-circle"><ArrowUpRight size={16}/></span></div></div></Link>)}</div>
+      <div className="filter-row">{["All","critical","high","medium","low"].map(f=><button key={f} className={filter===f?"filter-chip selected":"filter-chip"} onClick={()=>setFilter(f)}>{f==="All"?"All reports":`${f} priority`}</button>)}<span className="demo-label">{USE_MOCK_API?"MOCK REPORTS":"LIVE REPORTS"}</span></div>
+      <div className="case-grid">{shown.slice(0,3).map(r=><Link to={`/reports/${r.id}`} className="case-card" key={r.id}><div className="case-photo">{r.image?<img src={r.image} alt={r.animal}/>:<div className="image-placeholder"><PawPrint size={28}/></div>}{r.risk&&<span className={`risk-pill ${r.risk}`}>{r.risk} priority</span>}</div><div className="case-body"><div className="case-meta"><span>{r.id}</span><span>{r.age}</span></div><h3>{r.title}</h3><p><MapPin size={14}/>{r.place}</p><div className="case-bottom"><span className={`status-dot ${r.status==="rescued"?"done":""}`}>{r.status}</span><span className="arrow-circle"><ArrowUpRight size={16}/></span></div></div></Link>)}</div>
     </section>
 
     <section className="volunteer-banner"><div className="banner-icon"><PawPrint size={28}/></div><div><div className="eyebrow light">YOUR TIME CAN CHANGE A DAY</div><h2>Be someone’s warm place.</h2><p>Join a community of people who believe every animal deserves care.</p></div><Link to="/volunteer" className="btn btn-light">Become a volunteer <ArrowUpRight size={16}/></Link></section>
-    <div className="disclaimer">Demo experience: reports and case examples shown here are sample data, not verified live rescue requests. AI may assist prioritisation but does not replace human judgement.</div>
+    <div className="disclaimer">{USE_MOCK_API?"Mock experience: sample reports are illustrative and are not verified rescue requests.":"Live API experience: report information is provided by the PawShield backend. AI supports prioritisation and does not replace human judgement."}</div>
   </main>
 }
 

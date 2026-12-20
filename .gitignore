@@ -1,16 +1,22 @@
 # Dependencies
 node_modules/
 
-# Build files
+# Build outputs and caches
 dist/
 build/
+coverage/
+.vite/
+*.tsbuildinfo
 
-# Environment variables
+# Environment files: never commit real credentials or local settings
 .env
 .env.*
-
-# Allow example environment file
 !.env.example
+!.env.*.example
 
-# Logs
+# Logs and OS/editor artifacts
 npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+.DS_Store
+Thumbs.db
