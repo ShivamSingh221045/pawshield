@@ -15,6 +15,11 @@ from app.integrations.s3 import (
     ObjectStorageService,
     S3ObjectStorageService,
 )
+from app.repositories.auth_repository import (
+    AuthRepository,
+    DynamoDBAuthRepository,
+    InMemoryAuthRepository,
+)
 from app.repositories.dynamodb.report_repository import DynamoDBReportRepository
 from app.repositories.dynamodb.volunteer_repository import DynamoDBVolunteerRepository
 from app.repositories.report_repository import InMemoryReportRepository, ReportRepository
@@ -164,7 +169,27 @@ def get_report_service(
     )
 
 
-def _get_cached_jwt_secret(request: Request, settings: Settings) -> str:
+def get_auth_repository(
+    request: Request,
+    settings: Settings = Depends(get_settings),
+    dynamodb_resource: Any = Depends(get_dynamodb_resource),
+) -> AuthRepository:
+    """Inject in-memory mock auth repo locally or DynamoDB repo in AWS mode."""
+    if settings.USE_MOCK_AWS:
+        repo = getattr(request.app.state, "mock_auth_repository", None)
+        if repo is None:
+            repo = InMemoryAuthRepository()
+            request.app.state.mock_auth_repository = repo
+        return repo
+
+    assert settings.VOLUNTEERS_TABLE_NAME is not None
+    return DynamoDBAuthRepository(
+        dynamodb_resource=dynamodb_resource,
+        table_name=settings.VOLUNTEERS_TABLE_NAME,
+    )
+
+
+def get_cached_jwt_secret(request: Request, settings: Settings) -> str:
     """Resolve and cache JWT signing secret from env or SSM SecureString (never logged)."""
     cached = getattr(request.app.state, "resolved_jwt_secret", None)
     if isinstance(cached, str) and cached:
@@ -208,7 +233,7 @@ def get_current_user(
         if not authorization or not authorization.startswith("Bearer "):
             raise UnauthorizedError("Bearer authentication token required.")
         token = authorization.removeprefix("Bearer ").strip()
-        secret = _get_cached_jwt_secret(request, settings)
+        secret = get_cached_jwt_secret(request, settings)
         claims = verify_hs256_jwt(token, secret)
         role_claim = claims.get("role", "volunteer")
         role = role_claim if role_claim in {"volunteer", "admin"} else "volunteer"

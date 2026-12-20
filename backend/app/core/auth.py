@@ -1,4 +1,4 @@
-"""Stdlib HMAC-SHA256 JWT verification (zero extra dependencies for Lambda)."""
+"""Stdlib HMAC-SHA256 JWT signing/verification & scrypt password hashing (zero extra deps)."""
 
 from __future__ import annotations
 
@@ -7,15 +7,93 @@ import binascii
 import hashlib
 import hmac
 import json
+import secrets
 import time
 from typing import Any
 
 from app.core.errors import UnauthorizedError
 
+_SCRYPT_N = 16384
+_SCRYPT_R = 8
+_SCRYPT_P = 1
+_SCRYPT_DKLEN = 32
+
+
+def _b64url_encode(raw: bytes) -> str:
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
 
 def _b64url_decode(segment: str) -> bytes:
     padding = "=" * (-len(segment) % 4)
     return base64.urlsafe_b64decode(segment + padding)
+
+
+def hash_password(password: str) -> str:
+    """Hash a plaintext password using stdlib scrypt with a random 16-byte salt."""
+    salt = secrets.token_bytes(16)
+    derived = hashlib.scrypt(
+        password.encode("utf-8"),
+        salt=salt,
+        n=_SCRYPT_N,
+        r=_SCRYPT_R,
+        p=_SCRYPT_P,
+        dklen=_SCRYPT_DKLEN,
+    )
+    return f"scrypt${_SCRYPT_N}${_SCRYPT_R}${_SCRYPT_P}${_b64url_encode(salt)}${_b64url_encode(derived)}"
+
+
+def verify_password(password: str, stored_hash: str) -> bool:
+    """Verify a plaintext password against a stored scrypt hash in constant time."""
+    if not password or not stored_hash:
+        return False
+    parts = stored_hash.split("$")
+    if len(parts) != 6 or parts[0] != "scrypt":
+        return False
+    try:
+        n_val = int(parts[1])
+        r_val = int(parts[2])
+        p_val = int(parts[3])
+        salt = _b64url_decode(parts[4])
+        expected = _b64url_decode(parts[5])
+    except (ValueError, binascii.Error):
+        return False
+    actual = hashlib.scrypt(
+        password.encode("utf-8"),
+        salt=salt,
+        n=n_val,
+        r=r_val,
+        p=p_val,
+        dklen=len(expected),
+    )
+    return hmac.compare_digest(actual, expected)
+
+
+def sign_hs256_jwt(
+    *,
+    subject: str,
+    secret: str,
+    role: str = "volunteer",
+    ttl_seconds: int = 86400,
+    now: int | None = None,
+) -> str:
+    """Issue a compact HS256 JWT containing sub, role, iat, and exp claims."""
+    if not subject or not subject.strip():
+        raise ValueError("JWT subject must be non-empty.")
+    if not secret:
+        raise ValueError("JWT signing secret must be non-empty.")
+    issued_at = int(time.time()) if now is None else now
+    header = {"alg": "HS256", "typ": "JWT"}
+    payload = {
+        "sub": subject.strip(),
+        "role": role,
+        "iat": issued_at,
+        "exp": issued_at + max(60, ttl_seconds),
+    }
+    header_b64 = _b64url_encode(json.dumps(header, separators=(",", ":")).encode("utf-8"))
+    payload_b64 = _b64url_encode(json.dumps(payload, separators=(",", ":")).encode("utf-8"))
+    signing_input = f"{header_b64}.{payload_b64}".encode("ascii")
+    signature = hmac.new(secret.encode("utf-8"), signing_input, hashlib.sha256).digest()
+    return f"{header_b64}.{payload_b64}.{_b64url_encode(signature)}"
 
 
 def verify_hs256_jwt(token: str, secret: str, *, now: int | None = None) -> dict[str, Any]:

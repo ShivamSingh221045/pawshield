@@ -72,6 +72,9 @@ export const api = {
 
   confirmUpload: (reportId) => apiRequest(`/api/v1/reports/${encodeURIComponent(reportId)}/confirm-upload`, { method: "POST" }),
 
+  signup: (payload) => apiRequest("/api/v1/auth/signup", { method: "POST", body: payload }),
+  login: (payload) => apiRequest("/api/v1/auth/login", { method: "POST", body: payload }),
+
   registerVolunteer: (payload, token) => {
     if (!token) throw new Error("Volunteer authentication is not connected yet.");
     return apiRequest("/api/v1/volunteers", { method: "POST", body: payload, token });
