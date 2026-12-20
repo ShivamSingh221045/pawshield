@@ -11,7 +11,7 @@
   { "ParameterKey": "ProcessingLambdaTimeoutSeconds", "ParameterValue": "60" },
   { "ParameterKey": "AllowedCorsOrigins", "ParameterValue": "https://pawshield.example.org" },
   { "ParameterKey": "AuthMode", "ParameterValue": "jwt_hs256" },
-  { "ParameterKey": "JwtSecretParameterName", "ParameterValue": "/pawshield/prod/jwt-secret" },
+  { "ParameterKey": "JwtSecretParameterName", "ParameterValue": "/pawshield/prod/jwt-secret-key" },
   { "ParameterKey": "WeatherProvider", "ParameterValue": "openweathermap" },
   { "ParameterKey": "WeatherFallbackProvider", "ParameterValue": "open_meteo" },
   { "ParameterKey": "WeatherApiKeyParameterName", "ParameterValue": "/pawshield/prod/openweather-api-key" },

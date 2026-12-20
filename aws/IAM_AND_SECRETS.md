@@ -35,7 +35,7 @@ Every `*` appearing inside IAM policy statements in [template.yaml](infrastructu
 
 - **Service selected:** AWS Systems Manager **Parameter Store (`SecureString`)** (keeps MVP cost minimal vs Secrets Manager monthly per-secret charges).
   - `/pawshield/<env>/openweather-api-key` — Weather API key (fetched lazily on cold start in `processing_entrypoint.py`).
-  - `/pawshield/<env>/jwt-secret` — Backend JWT signing secret (when `AUTH_MODE=jwt_hs256`).
+  - `/pawshield/<env>/jwt-secret-key` — Backend JWT signing secret (when `AUTH_MODE=jwt_hs256`).
 - **Create secrets directly in AWS (never commit or paste in chat):**
   ```powershell
   aws ssm put-parameter --name /pawshield/dev/openweather-api-key --type SecureString --value "<REPLACE_LOCALLY>" --region ap-south-1

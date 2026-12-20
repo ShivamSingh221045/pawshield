@@ -85,7 +85,7 @@ sam deploy --config-env dev --no-execute-changeset
 - [ ] **AWS Account ID confirmed:** run `aws sts get-caller-identity` and verify target account.
 - [ ] **Region confirmed:** `ap-south-1` (matches `samconfig.toml` and `D8`).
 - [ ] **Change set diff reviewed:** output of `sam deploy --no-execute-changeset` reviewed for unexpected deletes/replacements (especially `ImagesBucket`, `ReportsTable`, `VolunteersTable`).
-- [ ] **Secrets exist in SSM:** `/pawshield/<env>/openweather-api-key` (and `/pawshield/prod/jwt-secret` when `AuthMode=jwt_hs256`).
+- [ ] **Secrets exist in SSM:** `/pawshield/<env>/openweather-api-key` (and `/pawshield/prod/jwt-secret-key` when `AuthMode=jwt_hs256`).
 - [ ] **Budget alert active:** monthly AWS Budgets threshold configured on target account.
 
 ## 5. Optional GitHub Actions CI/CD Design *(NOT Created Yet — Awaiting Team Approval)*

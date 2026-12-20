@@ -18,6 +18,7 @@ AI-powered winter protection network for stray and abandoned animals.
 
 ## Key Phase 0 Documents
 
+- [BACKEND_AGENT_GUIDE.md](docs/BACKEND_AGENT_GUIDE.md) — Backend integration guide for Members 1, 3 & 4 (from `feature/backend`)
 - [ARCHITECTURE.md](docs/ARCHITECTURE.md) — Component boundaries, architecture diagram, data/event flow, trust boundaries
 - [DATABASE_SCHEMA.md](docs/DATABASE_SCHEMA.md) — DynamoDB tables, GSIs, access patterns, conditional claim write
 - [backend-data-design.md](docs/decisions/backend-data-design.md) — Table design choice, pagination, transition matrix, auth options
