@@ -2,6 +2,7 @@
 .env
 .env.*
 !.env.example
+!.env.*.example
 *.pem
 *.key
 *.p12
@@ -31,8 +32,12 @@ build/
 # Node / Frontend (React + Vite)
 node_modules/
 frontend/dist/
+coverage/
 .vite/
+*.tsbuildinfo
 npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
 
 # AWS / IaC local artifacts
 .aws-sam/
