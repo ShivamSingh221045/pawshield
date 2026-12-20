@@ -182,3 +182,34 @@ def test_confirm_upload_missing_report_returns_404() -> None:
     resp = client.post(f"/api/v1/reports/{uuid4()}/confirm-upload")
     assert resp.status_code == 404
     assert resp.json()["error"]["code"] == "not_found"
+
+
+def test_presigned_download_url_populated_on_read_without_acl() -> None:
+    s3_mock = MagicMock()
+    s3_mock.generate_presigned_url.return_value = (
+        "https://pawshield-images.s3.ap-south-1.amazonaws.com/reports/1/abc.jpg?X-Amz-Signature=sig"
+    )
+    svc = S3ObjectStorageService(
+        s3_client=s3_mock,
+        bucket_name="pawshield-images",
+        presigned_url_ttl_seconds=180,
+    )
+    dl_url = svc.generate_download_url(image_key="reports/1/abc.jpg")
+    assert dl_url is not None
+    kwargs = s3_mock.generate_presigned_url.call_args.kwargs
+    assert kwargs["ClientMethod"] == "get_object"
+    assert kwargs["HttpMethod"] == "GET"
+    assert kwargs["ExpiresIn"] == 180
+    assert kwargs["Params"] == {"Bucket": "pawshield-images", "Key": "reports/1/abc.jpg"}
+
+    client, _, storage = _make_client()
+    created = _create_sample_report(client, "image/jpeg")
+    storage.put_mock_object(
+        image_key=created["image_key"],
+        content_type="image/jpeg",
+        content_length=102400,
+    )
+    detail = client.get(f"/api/v1/reports/{created['report_id']}").json()
+    assert detail["image_url"] == f"https://mock-s3.local/{created['image_key']}"
+    listed = client.get("/api/v1/reports").json()["items"]
+    assert listed[0]["image_url"] == f"https://mock-s3.local/{created['image_key']}"

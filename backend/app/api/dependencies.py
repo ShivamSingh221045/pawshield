@@ -60,14 +60,30 @@ def get_s3_client(
     request: Request,
     settings: Settings = Depends(get_settings),
 ) -> Any:
-    """Return a cached Boto3 S3 client when USE_MOCK_AWS=false; None in mock mode."""
+    """Return a cached regional Boto3 S3 client when USE_MOCK_AWS=false; None in mock mode.
+
+    Forces the regional SigV4 virtual-hosted endpoint (s3.<region>.amazonaws.com)
+    so presigned PUT URLs in non-us-east-1 regions (e.g. ap-south-1) never hit a
+    307 TemporaryRedirect that breaks browser CORS uploads.
+    """
     if settings.USE_MOCK_AWS:
         return None
     client = getattr(request.app.state, "s3_client", None)
     if client is None:
         import boto3
+        from botocore.config import Config
 
-        client = boto3.client("s3", region_name=settings.AWS_REGION)
+        endpoint_url = (
+            f"https://s3.{settings.AWS_REGION}.amazonaws.com"
+            if settings.AWS_REGION
+            else None
+        )
+        client = boto3.client(
+            "s3",
+            region_name=settings.AWS_REGION,
+            endpoint_url=endpoint_url,
+            config=Config(signature_version="s3v4", s3={"addressing_style": "virtual"}),
+        )
         request.app.state.s3_client = client
     return client
 

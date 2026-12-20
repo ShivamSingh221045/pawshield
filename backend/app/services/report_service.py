@@ -218,11 +218,20 @@ class ReportService:
             status=report.status,
         )
 
+    def _attach_image_url(self, report: Report) -> Report:
+        """Populate a short-lived presigned GET URL on read (never stored in DynamoDB)."""
+        if not report.image_key:
+            return report
+        url = self._storage.generate_download_url(image_key=report.image_key)
+        if url is None:
+            return report
+        return report.model_copy(update={"image_url": url})
+
     def get_report(self, report_id: UUID) -> Report:
         report = self._repository.get_report(report_id)
         if report is None:
             raise NotFoundError(f"Report {report_id} not found")
-        return report
+        return self._attach_image_url(report)
 
     def list_reports(
         self,
@@ -240,7 +249,10 @@ class ReportService:
             limit=limit,
             next_token=next_token,
         )
-        return ReportListResponse(items=items, next_token=cursor)
+        return ReportListResponse(
+            items=[self._attach_image_url(item) for item in items],
+            next_token=cursor,
+        )
 
     def get_heatmap(
         self,

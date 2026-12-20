@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 from functools import lru_cache
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import Field, field_validator, model_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
 class Settings(BaseSettings):
@@ -39,12 +39,12 @@ class Settings(BaseSettings):
     S3_IMAGES_BUCKET: str | None = None
     PRESIGNED_URL_TTL_SECONDS: int = Field(default=300, ge=60, le=900)
     MAX_IMAGE_SIZE_BYTES: int = Field(default=10_485_760, ge=1)
-    ALLOWED_IMAGE_CONTENT_TYPES: list[str] = Field(
+    ALLOWED_IMAGE_CONTENT_TYPES: Annotated[list[str], NoDecode] = Field(
         default_factory=lambda: ["image/jpeg", "image/png"]
     )
 
     # CORS (comma-separated string or JSON list via env var)
-    CORS_ALLOW_ORIGINS: list[str] = Field(
+    CORS_ALLOW_ORIGINS: Annotated[list[str], NoDecode] = Field(
         default_factory=lambda: ["http://localhost:5173"]
     )
 

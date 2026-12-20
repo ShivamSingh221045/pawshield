@@ -35,6 +35,10 @@ class ObjectStorageService(Protocol):
         """Return (presigned_put_url, expires_in_seconds)."""
         ...
 
+    def generate_download_url(self, *, image_key: str) -> str | None:
+        """Return a short-lived presigned GET URL for private image viewing, or None."""
+        ...
+
     def head_object(self, *, image_key: str) -> S3ObjectMetadata | None:
         """Return object metadata if present in the private bucket, else None."""
         ...
@@ -88,6 +92,26 @@ class S3ObjectStorageService:
         # Never log or persist the generated presigned URL or query string.
         return url, self._ttl
 
+    def generate_download_url(self, *, image_key: str) -> str | None:
+        """Sign a short-lived private presigned GET URL (never logged or stored)."""
+        try:
+            url: str = self._s3.generate_presigned_url(
+                ClientMethod="get_object",
+                Params={
+                    "Bucket": self._bucket,
+                    "Key": image_key,
+                },
+                ExpiresIn=self._ttl,
+                HttpMethod="GET",
+            )
+            return url
+        except (ClientError, BotoCoreError) as exc:
+            logger.warning(
+                "Failed to generate S3 presigned download URL",
+                extra={"image_key": image_key, "error_type": type(exc).__name__},
+            )
+            return None
+
     def head_object(self, *, image_key: str) -> S3ObjectMetadata | None:
         try:
             resp = self._s3.head_object(Bucket=self._bucket, Key=image_key)
@@ -132,6 +156,11 @@ class InMemoryObjectStorageService:
     ) -> tuple[str, int]:
         # Clearly marked mock URL; never pretend this is a live AWS S3 presigned URL.
         return f"https://mock-s3.local/{image_key}", self._ttl
+
+    def generate_download_url(self, *, image_key: str) -> str | None:
+        if image_key not in self._objects:
+            return None
+        return f"https://mock-s3.local/{image_key}"
 
     def head_object(self, *, image_key: str) -> S3ObjectMetadata | None:
         return self._objects.get(image_key)
